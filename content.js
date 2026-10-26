@@ -1,303 +1,232 @@
-// 内容脚本：提取页面文本并发送给后台进行分类
+// 内容脚本：自动分类计时 + 页面内提示
+// 提示框放在 Shadow DOM 里，样式与网页互不影响；所有文字用 textContent 写入，避免注入。
 
-console.log('AI分类扩展：Content script已加载');
+let autoEnabled = false;
+let autoDelayMs = 30000;
+let visibleMs = 0;
+let lastTick = 0;
+let autoTimer = null;
 
-// 监听来自popup的手动分类请求
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.type === 'CLASSIFY_CURRENT_PAGE') {
-    console.log('收到手动分类请求');
-    classifyCurrentPage();
-    sendResponse({ status: 'started' });
-    return true;
-  }
+// ---------- 自动分类计时（只统计页面可见时长） ----------
+
+chrome.storage.local.get('settings').then(({ settings = {} }) => {
+  applySettings(settings);
+  restartAutoTimer();
 });
 
-// 提取并分类当前页面
-function classifyCurrentPage() {
-  // 提取页面主要信息
-  const pageData = extractPageData();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes.settings) return;
+  const wasEnabled = autoEnabled;
+  applySettings(changes.settings.newValue || {});
+  if (autoEnabled && !wasEnabled) restartAutoTimer();
+  if (!autoEnabled) stopAutoTimer();
+});
 
-  // 检查是否有有效内容
-  if (!pageData.text || pageData.text.trim().length < 50) {
-    console.log('页面内容过少，跳过分类');
-    return;
-  }
-
-  console.log('提取的页面数据:', {
-    title: pageData.title,
-    url: pageData.url,
-    textLength: pageData.text.length
-  });
-
-  // 发送给后台服务进行分类
-  chrome.runtime.sendMessage({
-    type: 'CLASSIFY_PAGE',
-    data: pageData
-  }, (response) => {
-    if (chrome.runtime.lastError) {
-      console.error('消息发送失败:', chrome.runtime.lastError);
-      return;
-    }
-
-    if (response && response.success) {
-      console.log('分类成功:', response.result);
-      // 可以在页面上显示一个临时通知（可选）
-      // showNotification(response.result);
-    } else {
-      console.error('分类失败:', response?.error || '未知错误');
-    }
-  });
+function applySettings(settings) {
+  autoEnabled = !!settings.autoClassify;
+  autoDelayMs = settings.autoDelay || 30000;
 }
 
-// 提取页面数据
-function extractPageData() {
-  // 获取页面标题
-  const title = document.title || '';
-
-  // 获取页面URL
-  const url = window.location.href;
-
-  // 提取页面文本内容（优先提取主要内容区域）
-  let text = '';
-
-  // 尝试获取主要内容区域
-  const mainContent = document.querySelector('main, article, .content, .main-content, #content');
-  if (mainContent) {
-    text = mainContent.innerText;
-  } else {
-    // 如果没有找到主要内容区域，使用整个body
-    text = document.body.innerText;
-  }
-
-  // 清理文本：移除多余空白和换行
-  text = text
-    .replace(/\s+/g, ' ')  // 将多个空白字符替换为单个空格
-    .trim();
-
-  // 限制文本长度为4000字符（避免token超限）
-  if (text.length > 4000) {
-    text = text.slice(0, 4000);
-  }
-
-  return {
-    title,
-    url,
-    text
-  };
+function restartAutoTimer() {
+  stopAutoTimer();
+  visibleMs = 0;
+  if (!autoEnabled) return;
+  lastTick = Date.now();
+  autoTimer = setInterval(tickAutoTimer, 1000);
 }
 
-// 在页面上显示通知（可选功能）
-function showNotification(result) {
-  const notification = document.createElement('div');
-  notification.style.cssText = `
-    position: fixed;
-    top: 20px;
-    right: 20px;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    padding: 16px 24px;
-    border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-    z-index: 10000;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    font-size: 14px;
-    max-width: 300px;
-    animation: slideIn 0.3s ease-out;
-  `;
-
-  notification.innerHTML = `
-    <div style="font-weight: bold; margin-bottom: 4px;">✨ 页面已分类</div>
-    <div>类别：${result.category}</div>
-  `;
-
-  document.body.appendChild(notification);
-
-  // 3秒后自动移除
-  setTimeout(() => {
-    notification.style.animation = 'slideOut 0.3s ease-in';
-    setTimeout(() => notification.remove(), 300);
-  }, 3000);
+function stopAutoTimer() {
+  clearInterval(autoTimer);
+  autoTimer = null;
 }
 
-// 添加CSS动画
-const style = document.createElement('style');
-style.textContent = `
-  @keyframes slideIn {
-    from {
-      transform: translateX(400px);
-      opacity: 0;
-    }
-    to {
-      transform: translateX(0);
-      opacity: 1;
+function tickAutoTimer() {
+  const now = Date.now();
+  if (document.visibilityState === 'visible') visibleMs += now - lastTick;
+  lastTick = now;
+  if (visibleMs < autoDelayMs) return;
+
+  stopAutoTimer();
+  try {
+    chrome.runtime.sendMessage({ type: 'AUTO_CLASSIFY_READY' }).catch(() => {});
+  } catch (e) {
+    // 扩展已重新加载，旧页面里的脚本失效
+  }
+}
+
+// ---------- 来自后台的消息 ----------
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.type === 'SHOW_AUTO_PROMPT') showAutoPrompt(request.classification);
+  if (request.type === 'SHOW_NOTICE') showNotice(request.category, request.text);
+  if (request.type === 'RESTART_AUTO_TIMER') restartAutoTimer();
+  sendResponse({ success: true });
+});
+
+// ---------- 页面内提示 ----------
+
+const UI_STYLE = `
+  :host {
+    all: initial;
+    --panel: #ffffff; --fill: #e8e8ed; --fill-hover: #dedee3;
+    --text: #1d1d1f; --text-2: #6e6e73; --text-3: #86868b;
+    --primary: #0071e3; --primary-hover: #0077ed;
+    --shadow-pop: 0 10px 38px rgba(0,0,0,.14), 0 0 0 .5px rgba(0,0,0,.08);
+    --spring: cubic-bezier(.34,1.56,.64,1); --ease-out: cubic-bezier(.16,1,.3,1);
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :host {
+      --panel: #1c1c1e; --fill: #2c2c2e; --fill-hover: #3a3a3c;
+      --text: #f5f5f7; --text-2: #a1a1a6; --text-3: #8e8e93;
+      --primary: #0a84ff; --primary-hover: #409cff;
+      --shadow-pop: 0 10px 38px rgba(0,0,0,.6), 0 0 0 .5px rgba(255,255,255,.12);
     }
   }
-  
-  @keyframes slideOut {
-    from {
-      transform: translateX(0);
-      opacity: 1;
-    }
-    to {
-      transform: translateX(400px);
-      opacity: 0;
-    }
+  * { box-sizing: border-box; }
+  .card {
+    position: fixed; top: 16px; right: 16px; z-index: 2147483647; width: 300px;
+    padding: 16px; border-radius: 18px; background: var(--panel); box-shadow: var(--shadow-pop);
+    color: var(--text); font-size: 13px; letter-spacing: -.01em; -webkit-font-smoothing: antialiased;
+    animation: panelIn .32s var(--ease-out);
   }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .eyebrow { font-size: 12px; font-weight: 500; color: var(--text-3); }
+  .close {
+    width: 24px; height: 24px; border: 0; border-radius: 50%; background: var(--fill); color: var(--text-2);
+    display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
+    transition: background .15s, color .15s;
+  }
+  .close:hover { background: var(--fill-hover); color: var(--text); }
+  .category { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .reason {
+    margin: 6px 0 14px; color: var(--text-2); line-height: 1.55;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .actions { display: flex; gap: 8px; }
+  .btn {
+    flex: 1; height: 32px; border: 0; border-radius: 99px; font: inherit; font-weight: 500; cursor: pointer;
+    background: var(--fill); color: var(--text); transition: background .15s, transform .15s;
+  }
+  .btn:hover { background: var(--fill-hover); }
+  .btn:active { transform: scale(.97); }
+  .btn.primary { background: var(--primary); color: #fff; }
+  .btn.primary:hover { background: var(--primary-hover); }
+  .toast {
+    position: fixed; top: 16px; right: 16px; z-index: 2147483647;
+    display: flex; align-items: center; gap: 9px; padding: 10px 18px 10px 14px; border-radius: 99px;
+    background: rgba(29,29,31,.92); color: #fff; font-size: 13px; font-weight: 500;
+    box-shadow: 0 10px 30px rgba(0,0,0,.25); animation: toastIn .35s var(--spring);
+  }
+  .toast .muted { color: rgba(255,255,255,.7); font-weight: 400; }
+  .leaving { opacity: 0; transform: translateY(-8px) scale(.98); transition: opacity .2s, transform .2s; }
+  @keyframes panelIn { from { opacity: 0; transform: translateY(-10px) scale(.98); } }
+  @keyframes toastIn { from { opacity: 0; transform: translateY(-8px) scale(.96); } }
+  @media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 `;
-document.head.appendChild(style);
-// 监听自动分类提示
-console.log('🔌 [Content] AI分类扩展已加载');
 
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  console.log('📩 [Content] 收到消息:', request.type);
+let uiRoot = null;
 
-  if (request.type === 'SHOW_AUTO_PROMPT') {
-    console.log('🎯 [Content] 显示自动分类提示:', request.classification);
-    showAutoPrompt(request.classification);
-    sendResponse({ success: true });
-  }
-
-  if (request.type === 'SHOW_ALREADY_CLASSIFIED') {
-    console.log('✅ [Content] 显示已分类提示:', request.classification);
-    showAlreadyClassifiedNotice(request.classification);
-    sendResponse({ success: true });
-  }
-
-  return true; // 保持通道开放
-});
-
-// 显示"已分类"小提示
-function showAlreadyClassifiedNotice(classification) {
-  // 检查是否已存在提示
-  if (document.getElementById('ai-classify-prompt')) return;
-  if (document.getElementById('ai-already-classified')) return;
-
-  const notice = document.createElement('div');
-  notice.id = 'ai-already-classified';
-  notice.style.cssText = `
-    position: fixed;
-    top: 20px;
-    right: 20px;
-    z-index: 2147483647;
-    background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
-    color: white;
-    padding: 12px 16px;
-    border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-    font-family: system-ui, -apple-system, sans-serif;
-    font-size: 13px;
-    animation: slideIn 0.3s ease-out;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  `;
-
-  notice.innerHTML = `
-    <span>✅</span>
-    <span>该网站已归类为 <strong>${classification.category}</strong>，无需重复识别</span>
-  `;
-
-  document.body.appendChild(notice);
-
-  // 3秒后自动消失
-  setTimeout(() => {
-    notice.style.opacity = '0';
-    notice.style.transform = 'translateY(-10px)';
-    notice.style.transition = 'all 0.3s';
-    setTimeout(() => notice.remove(), 300);
-  }, 3000);
+function getUiRoot() {
+  if (uiRoot && uiRoot.host.isConnected) return uiRoot;
+  const host = document.createElement('ai-classify-ui');
+  document.documentElement.appendChild(host);
+  uiRoot = host.attachShadow({ mode: 'closed' });
+  const style = document.createElement('style');
+  style.textContent = UI_STYLE;
+  uiRoot.appendChild(style);
+  return uiRoot;
 }
 
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function dot(category) {
+  const node = el('span', 'dot');
+  node.style.background = getTagColor(category);
+  return node;
+}
+
+function removeWithFade(node) {
+  if (!node || !node.isConnected) return;
+  node.classList.add('leaving');
+  setTimeout(() => node.remove(), 200);
+}
+
+// "已归类"轻提示：深色胶囊，3秒后消失
+function showNotice(category, text) {
+  const root = getUiRoot();
+  if (root.querySelector('.card:not(.leaving), .toast:not(.leaving)')) return;
+
+  const toast = el('div', 'toast');
+  toast.setAttribute('role', 'status');
+  toast.append(dot(category), el('span', '', category), el('span', 'muted', text));
+  root.appendChild(toast);
+  setTimeout(() => removeWithFade(toast), 3000);
+}
+
+// 自动分类建议：确认后归入标签组
 function showAutoPrompt(classification) {
-  // 检查是否已存在
-  if (document.getElementById('ai-classify-prompt')) return;
+  const root = getUiRoot();
+  if (root.querySelector('.card:not(.leaving)')) return;
+  root.querySelectorAll('.toast').forEach(toast => toast.remove());
 
-  const prompt = document.createElement('div');
-  prompt.id = 'ai-classify-prompt';
-  prompt.style.cssText = `
-        position: fixed;
-        top: 20px;
-        right: 20px;
-        z-index: 2147483647;
-        background: white;
-        padding: 16px;
-        border-radius: 12px;
-        box-shadow: 0 4px 20px rgba(0,0,0,0.15);
-        font-family: system-ui, -apple-system, sans-serif;
-        width: 300px;
-        animation: slideIn 0.3s ease-out;
-        border: 1px solid #eee;
-        color: #333;
-    `;
+  const card = el('div', 'card');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-label', 'AI 分类建议');
 
-  const categoryColor = getCategoryColor(classification.category);
+  const close = el('button', 'close');
+  close.setAttribute('aria-label', '关闭');
+  close.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>';
 
-  prompt.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <span style="font-weight:600; font-size:14px; display:flex; align-items:center; gap:6px; color:#333;">
-                ✨ AI 智能分类建议
-            </span>
-            <button id="ai-prompt-close" style="background:none; border:none; cursor:pointer; font-size:18px; color:#999; padding:0; line-height:1;">&times;</button>
-        </div>
-        <p style="font-size:13px; color:#555; margin:0 0 12px 0; line-height:1.5;">
-            检测到当前页面属于 <strong style="color:${categoryColor}">${classification.category}</strong>，是否将其归类？
-        </p>
-        <div style="display:flex; gap:8px;">
-            <button id="ai-prompt-confirm" style="flex:1; background:#667eea; color:white; border:none; padding:8px; border-radius:6px; cursor:pointer; font-size:13px; font-weight:500; transition: background 0.2s;">
-                确认归类
-            </button>
-            <button id="ai-prompt-dismiss" style="flex:1; background:#f5f5f5; color:#666; border:none; padding:8px; border-radius:6px; cursor:pointer; font-size:13px; transition: background 0.2s;">
-                暂不需要
-            </button>
-        </div>
-    `;
+  const head = el('div', 'head');
+  head.append(el('span', 'eyebrow', 'AI 分类建议'), close);
 
-  document.body.appendChild(prompt);
+  const category = el('div', 'category');
+  category.append(dot(classification.category), el('span', '', classification.category));
 
-  // Bind events
-  const confirmBtn = document.getElementById('ai-prompt-confirm');
-  const dismissBtn = document.getElementById('ai-prompt-dismiss');
-  const closeBtn = document.getElementById('ai-prompt-close');
+  const reason = el('p', 'reason', classification.reason || '是否把这个页面归入该分组？');
 
-  confirmBtn.onmouseover = () => confirmBtn.style.background = '#5568d3';
-  confirmBtn.onmouseout = () => confirmBtn.style.background = '#667eea';
+  const dismissBtn = el('button', 'btn', '暂不');
+  const confirmBtn = el('button', 'btn primary', '归入分组');
+  const actions = el('div', 'actions');
+  actions.append(dismissBtn, confirmBtn);
 
-  dismissBtn.onmouseover = () => dismissBtn.style.background = '#e0e0e0';
-  dismissBtn.onmouseout = () => dismissBtn.style.background = '#f5f5f5';
+  card.append(head, category, reason, actions);
+  root.appendChild(card);
 
-  confirmBtn.onclick = () => {
-    chrome.runtime.sendMessage({
-      type: 'CONFIRM_AUTO_CLASSIFY',
-      category: classification.category
-    });
-    removePrompt();
+  const onKey = (e) => {
+    if (e.key === 'Escape') dismiss();
   };
+  document.addEventListener('keydown', onKey);
 
-  dismissBtn.onclick = removePrompt;
-  closeBtn.onclick = removePrompt;
-
-  function removePrompt() {
-    prompt.style.opacity = '0';
-    prompt.style.transform = 'translateY(-10px)';
-    prompt.style.transition = 'all 0.3s';
-    setTimeout(() => {
-      if (prompt.parentNode) prompt.remove();
-    }, 300);
+  function closeCard() {
+    document.removeEventListener('keydown', onKey);
+    removeWithFade(card);
   }
+
+  function dismiss() {
+    sendSafely({ type: 'DISMISS_AUTO_CLASSIFY' });
+    closeCard();
+  }
+
+  confirmBtn.addEventListener('click', () => {
+    sendSafely({ type: 'CONFIRM_AUTO_CLASSIFY', category: classification.category });
+    closeCard();
+  });
+  dismissBtn.addEventListener('click', dismiss);
+  close.addEventListener('click', dismiss);
 }
 
-function getCategoryColor(category) {
-  const colors = {
-    '学习工作': '#1A73E8',
-    '影视娱乐': '#9334E6',
-    'AI工具': '#12B5CB',
-    '购物消费': '#D93025',
-    '社交媒体': '#E52592',
-    '新闻阅读': '#5F6368',
-    '技术开发': '#1E8E3E',
-    '金融理财': '#E8710A',
-    '生活日常': '#F9AB00',
-    '其他分类': '#5F6368'
-  };
-  return colors[category] || '#667eea';
+function sendSafely(message) {
+  try {
+    chrome.runtime.sendMessage(message).catch(() => {});
+  } catch (e) {
+    // 扩展已重新加载，旧页面里的脚本失效
+  }
 }
