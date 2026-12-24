@@ -259,6 +259,14 @@ export function menu(anchor, items) {
   node.querySelector('button')?.focus();
 }
 
+// 解锁后，自己的搜索里也能找到私密内容；上锁时返回空
+export async function unlockedItems() {
+  if (!(await send('vault.status')).unlocked) return [];
+  const { items, visits } = await send('vault.data');
+  const seen = new Set();
+  return [...items, ...visits].filter(i => !seen.has(i.url) && seen.add(i.url)).map(i => ({ title: i.title || i.url, url: i.url, icon: i.icon || '', kind: '私密' }));
+}
+
 export const hasAI = async () => {
   const { PROVIDERS, DEFAULT_PROVIDER } = await import('../lib/config.js');
   const provider = PROVIDERS[await get('ai_provider', DEFAULT_PROVIDER)] || PROVIDERS[DEFAULT_PROVIDER];

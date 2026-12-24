@@ -5,7 +5,7 @@ import { planTabs } from '../../lib/organize.js';
 import { closeDuplicateTabs, closeTabs, discardIdle, findDuplicateTabs, focusTab, groupTabs, listWorkspaces, openWorkspace, readTabs, removeWorkspace, saveWorkspace, ungroupAll } from '../../lib/tabs.js';
 import { hostOf } from '../../lib/url.js';
 import { busy, button, checkbox, confirmDialog, debounce, dialog, empty, favicon, h, hasAI, iconButton, menu, promptDialog, segmented, send, timeAgo, toast, toastUndo } from '../../ui/dom.js';
-import { hideDialog, matches, pageHead, searchBox } from './shared.js';
+import { hideDialog, matches, pageHead, searchBox, toastHidden } from './shared.js';
 
 export async function render(page, ctx) {
   const [tabs, workspaces, ai] = await Promise.all([readTabs(), listWorkspaces(), hasAI()]);
@@ -103,7 +103,7 @@ async function hide(tabs, ctx) {
   const web = tabs.filter(t => /^https?:/.test(t.url));
   if (!web.length) return toast('浏览器内置页面不用隐藏', 'error');
   const result = await hideDialog(ctx, web, { title: `隐藏 ${web.length} 个标签页`, run: rules => send('vault.makePrivate', { rules }) });
-  if (result) { toast(`已隐藏 ${result.closed} 个标签页，清除 ${result.wiped} 条历史`); ctx.refresh(); }
+  if (result) { toastHidden(ctx, `已收进私密空间：${result.closed} 个标签页，${result.hidden} 个书签`); ctx.refresh(); }
   return undefined;
 }
 

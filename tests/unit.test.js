@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseJson, toGeminiSchema } from '../src/lib/ai.js';
 import * as c from '../src/lib/crypto.js';
+import { plainTitle, shortTitle, suggestIcon } from '../src/lib/folders.js';
 import { knownSite, localCategory, looksSensitive } from '../src/lib/sites.js';
 import { dedupeKey, matchPage, matchTrace, normalizeRule, parseHostInput, searchQuery, urlRuleValue } from '../src/lib/url.js';
 import { DEFAULT_TAGS } from '../src/lib/config.js';
@@ -71,6 +72,17 @@ test('加密：密码、恢复码、收件箱', async () => {
   const { publicKey, privateKey } = await c.newInboxKeys();
   const sealed = await c.sealFor(publicKey, { url: 'https://secret.com' });
   assert.deepEqual(await c.openSealed(privateKey, [sealed, { ...sealed, data: 'AAAA' }]), [{ url: 'https://secret.com' }]);
+});
+
+test('文件夹美化', () => {
+  assert.equal(shortTitle('大模型网站'), '大模型');
+  assert.equal(shortTitle('✈️ 8月旅行'), '8月旅行');
+  assert.equal(shortTitle('网站'), '网站');
+  assert.equal(plainTitle('🖼️ 图片'), '图片');
+  assert.equal(plainTitle('🤖'), '🤖');
+  assert.equal(plainTitle('2024 计划'), '2024 计划');
+  assert.equal(suggestIcon('租房网站'), '🏠');
+  assert.equal(suggestIcon('🎯 租房'), '🎯');
 });
 
 test('AI 返回解析', () => {

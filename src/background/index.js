@@ -68,7 +68,9 @@ const HANDLERS = {
   'vault.export': () => vault.exportVault(),
   'vault.import': ({ backup }) => vault.importVault(backup),
   'vault.makePrivate': ({ rules, bookmarks, tabs }) => privacy.makePrivate(rules, { bookmarks, tabs }),
-  'vault.removeRule': ({ rule }) => vault.removeRule(rule),
+  'vault.release': ({ rules }) => privacy.release(rules),
+  'door.get': async () => { if (!(await vault.isUnlocked())) throw new Error('私密空间已上锁'); return privacy.getDoor(); },
+  'door.set': async ({ word }) => { if (!(await vault.isUnlocked())) throw new Error('私密空间已上锁'); return privacy.setDoor(word); },
   'vault.hideBookmarks': ({ ids, rules }) => privacy.hideBookmarks(ids, rules),
   'vault.restoreBookmarks': ({ ids }) => privacy.restoreBookmarks(ids),
   'vault.restoreTabs': ({ ids }) => privacy.restoreTabs(ids),
@@ -103,14 +105,20 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 const safely = task => (...args) => { Promise.resolve(task(...args)).catch(error => console.warn(error)); };
 
 chrome.history.onVisited.addListener(safely(privacy.onVisited));
-chrome.webNavigation.onBeforeNavigate.addListener(safely(({ tabId, frameId, url }) => frameId === 0 && privacy.guard(tabId, url)));
-chrome.webNavigation.onCommitted.addListener(safely(privacy.onNavigated));
+chrome.webNavigation.onBeforeNavigate.addListener(safely(async ({ tabId, frameId, url, documentLifecycle }) => {
+  // 输入网址时 Chrome 会在后台预先加载页面，那时用户还没有按回车
+  if (frameId !== 0 || documentLifecycle === 'prerender') return;
+  if (!(await privacy.openDoor(tabId, url))) await privacy.guard(tabId, url);
+}));
+chrome.webNavigation.onCommitted.addListener(safely(details => details.documentLifecycle !== 'prerender' && privacy.onNavigated(details)));
 chrome.webNavigation.onHistoryStateUpdated.addListener(safely(privacy.onNavigated));
 chrome.webNavigation.onCreatedNavigationTarget.addListener(safely(privacy.onNewTarget));
 chrome.tabs.onRemoved.addListener(safely(privacy.onTabClosed));
 chrome.sessions.onChanged.addListener(safely(privacy.sweepRecentlyClosed));
 chrome.tabs.onUpdated.addListener(safely(async (tabId, change, tab) => {
   if (change.title) await privacy.onTitle(tabId, change.title, tab);
+  // 预先加载好的页面直接亮出来时，不会再有导航事件
+  if (change.url && !tab.incognito && !(await privacy.openDoor(tabId, change.url))) await privacy.guard(tabId, change.url);
   if (change.url) chrome.tabs.sendMessage(tabId, { type: 'auto.restart' }).catch(() => {});
   if (change.status === 'complete') await grouping.groupIfKnown(tab);
 }));
@@ -133,6 +141,7 @@ chrome.commands.onCommand.addListener(safely(async command => {
   if (command === 'boss-key') await boss();
   if (command === 'toggle-ghost') await privacy.setGhost(!(await privacy.isGhost()));
   if (command === 'open-manager') await openManager();
+  if (command === 'open-door') await chrome.tabs.create({ url: chrome.runtime.getURL('src/door/door.html') });
 }));
 
 async function syncMenus() {

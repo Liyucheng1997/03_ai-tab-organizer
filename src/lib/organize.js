@@ -3,6 +3,7 @@
 
 import { askAI } from './ai.js';
 import { FALLBACK_TAG } from './config.js';
+import { plainTitle } from './folders.js';
 import { withoutPrivate } from './rules.js';
 import { isBigSite, knownSite, localCategory } from './sites.js';
 import { get, getAIConfig, getTags, serial, set } from './store.js';
@@ -242,14 +243,14 @@ export async function planBookmarks({ items: allItems, folders, barId }, { mode 
 
   let targets;
   if (mode === 'tidy') {
-    targets = folders.filter(f => !f.isRoot).map(f => ({ folderId: f.id, name: f.path.slice(1).join(' / '), title: f.title }));
+    targets = folders.filter(f => !f.isRoot).map(f => ({ folderId: f.id, name: f.path.slice(1).join(' / '), title: plainTitle(f.title) }));
     // 现有文件夹太少，不够用时补上通用分类
     if (targets.length < 3) targets.push(...(await getTags()).filter(tag => !targets.some(t => t.title === tag)).map(tag => ({ newFolder: tag, name: tag, title: tag })));
   } else {
     onStage?.('正在设计文件夹');
     const names = ai ? await designFolders(items, folders, extra, signal) : await getTags();
     targets = names.map(name => {
-      const existing = folders.find(f => f.parentId === barId && f.title === name);
+      const existing = folders.find(f => f.parentId === barId && plainTitle(f.title) === plainTitle(name));
       return { ...(existing ? { folderId: existing.id } : { newFolder: name }), name, title: name };
     });
   }
@@ -332,7 +333,7 @@ export async function pickFolder(page, { items, folders, barId }) {
     if (picked >= 0) return { folderId: own[picked].id, reason: 'AI 选择' };
   } else {
     const { category, confidence } = localCategory(page.url, page.title, await getTags());
-    const match = confidence !== 'low' && (own.find(f => f.title === category) || own.find(f => FOLDER_HINTS[category]?.test(f.title)));
+    const match = confidence !== 'low' && (own.find(f => plainTitle(f.title) === category) || own.find(f => FOLDER_HINTS[category]?.test(f.title)));
     if (match) return { folderId: match.id, reason: '按本地规则' };
   }
   return { folderId: barId, reason: '没有合适的文件夹，先放在书签栏' };

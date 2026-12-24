@@ -1,6 +1,7 @@
 // AI 助手：一句话管理浏览器。先列出要做的事，确认后才执行
 
 import { applyBookmarkPlan, readBookmarks, removeNodes } from '../../lib/bookmarks.js';
+import { plainTitle } from '../../lib/folders.js';
 import { ACTIONS, askAssistant } from '../../lib/organize.js';
 import { closeTabs, focusTab, groupTabs, readTabs, saveWorkspace } from '../../lib/tabs.js';
 import { busy, button, checkbox, empty, favicon, h, hasAI, icon, send, spinner, toast, toastUndo } from '../../ui/dom.js';
@@ -60,7 +61,7 @@ function actionCard(action, tree, ctx) {
     if (action.type === 'close_tabs') { await closeTabs(list); text = `已关闭 ${list.length} 个标签页`; }
     if (action.type === 'save_workspace') { await saveWorkspace(action.name, list); toast(`已存成工作区「${action.name}」`); }
     if (action.type === 'move_bookmarks') {
-      const folder = tree.folders.find(f => !f.isRoot && f.title === action.name);
+      const folder = tree.folders.find(f => !f.isRoot && plainTitle(f.title) === plainTitle(action.name));
       await applyBookmarkPlan(list.map(b => ({ id: b.id, ...(folder ? { folderId: folder.id } : { newFolder: action.name }) })), { label: `移到「${action.name}」` });
       text = `已移到「${action.name}」`;
     }

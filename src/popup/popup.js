@@ -6,7 +6,7 @@ import { isBigSite } from '../lib/sites.js';
 import { getSettings, getTags } from '../lib/store.js';
 import { findDuplicateTabs, focusTab, readTabs } from '../lib/tabs.js';
 import { hostOf, isRestrictedUrl, urlRuleValue } from '../lib/url.js';
-import { applyTheme, busy, button, debounce, empty, favicon, h, icon, iconButton, menu, send, toast, toastUndo, toggle } from '../ui/dom.js';
+import { applyTheme, busy, button, debounce, empty, favicon, h, icon, iconButton, menu, send, toast, toastUndo, toggle, unlockedItems } from '../ui/dom.js';
 
 const app = document.getElementById('app');
 const openManager = async hash => { await send('manager.open', { hash }); close(); };
@@ -92,11 +92,12 @@ let bookmarks = null;
 const go = async item => {
   if (!item) return;
   if (item.kind === '标签页') await focusTab(item);
+  else if (item.kind === '私密') await send('vault.open', { urls: [item.url] });
   else await chrome.tabs.create({ url: item.url });
   close();
 };
 const paint = () => {
-  found.replaceChildren(...(hits.length ? hits.map((item, i) => h('div', { class: `row link ${i === at ? 'on' : ''}`, onClick: () => go(item) }, favicon(item.url),
+  found.replaceChildren(...(hits.length ? hits.map((item, i) => h('div', { class: `row link ${i === at ? 'on' : ''}`, onClick: () => busy(null, () => go(item)) }, favicon(item.url, item.icon),
     h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, item.title || item.url), h('div', { class: 'row-sub' }, hostOf(item.url))), h('span', { class: 'row-meta' }, item.kind))) : [empty('search', '没有找到')]));
   found.children[at]?.scrollIntoView({ block: 'nearest' });
 };
@@ -108,7 +109,7 @@ const search = debounce(async text => {
   const has = item => `${item.title} ${item.url}`.toLowerCase().includes(text.toLowerCase());
   const past = await withoutPrivate(await chrome.history.search({ text, startTime: 0, maxResults: 15 }));
   const seen = new Set();
-  hits = [...tabs.filter(has).map(t => ({ ...t, kind: '标签页' })), ...bookmarks.filter(has).map(b => ({ ...b, kind: '书签' })), ...past.map(p => ({ title: p.title, url: p.url, kind: '历史' }))]
+  hits = [...(await unlockedItems()).filter(has), ...tabs.filter(has).map(t => ({ ...t, kind: '标签页' })), ...bookmarks.filter(has).map(b => ({ ...b, kind: '书签' })), ...past.map(p => ({ title: p.title, url: p.url, kind: '历史' }))]
     .filter(i => !seen.has(i.url) && seen.add(i.url)).slice(0, 20);
   at = 0;
   paint();

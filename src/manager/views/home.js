@@ -6,7 +6,7 @@ import { withoutPrivate } from '../../lib/rules.js';
 import { getSettings } from '../../lib/store.js';
 import { discardIdle, findDuplicateTabs, focusTab, readTabs } from '../../lib/tabs.js';
 import { hostOf } from '../../lib/url.js';
-import { busy, button, debounce, empty, favicon, h, hasAI, icon, send, timeAgo, toast, toastUndo } from '../../ui/dom.js';
+import { busy, button, debounce, empty, favicon, h, hasAI, icon, send, timeAgo, toast, toastUndo, unlockedItems } from '../../ui/dom.js';
 import { matches, openUrl } from './shared.js';
 
 const greeting = () => {
@@ -81,18 +81,19 @@ function searchPanel(tabs, bookmarks, ctx) {
   const paint = () => {
     list.replaceChildren(...(found.length ? found.map((item, i) => h('div', {
       class: `row link ${i === at ? 'on' : ''}`, role: 'option', 'aria-selected': String(i === at), onMousedown: e => { e.preventDefault(); pick(item); }
-    }, favicon(item.url), h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, item.title), h('div', { class: 'row-sub' }, hostOf(item.url))), h('span', { class: 'tag-kind' }, item.kind)))
+    }, favicon(item.url, item.icon), h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, item.title), h('div', { class: 'row-sub' }, hostOf(item.url))), h('span', { class: 'tag-kind' }, item.kind)))
       : [h('div', { class: 'empty' }, '没有找到')]));
     list.children[at]?.scrollIntoView({ block: 'nearest' });
     if (!list.isConnected) holder.append(list);
   };
-  const pick = item => (item.kind === '标签页' ? focusTab(item) : openUrl(item.url));
+  const pick = item => (item.kind === '标签页' ? focusTab(item) : item.kind === '私密' ? busy(null, () => send('vault.open', { urls: [item.url] })) : openUrl(item.url));
   const search = debounce(async text => {
     if (!text) return list.remove();
     const lower = text.toLowerCase();
     const past = await withoutPrivate(await chrome.history.search({ text, startTime: 0, maxResults: 30 }));
     const seen = new Set();
     found = [
+      ...(await unlockedItems()).filter(i => matches(i, lower)).slice(0, 8),
       ...tabs.filter(t => matches(t, lower)).slice(0, 6).map(t => ({ ...t, kind: '标签页' })),
       ...bookmarks.filter(b => matches(b, lower)).slice(0, 8).map(b => ({ ...b, kind: '书签' })),
       ...past.slice(0, 8).map(p => ({ title: p.title || p.url, url: p.url, kind: '历史' }))

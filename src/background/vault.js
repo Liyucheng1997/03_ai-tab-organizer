@@ -165,7 +165,7 @@ export const renewRecovery = secret => queue(async () => {
 
 export const destroyVault = () => queue(async () => {
   await sremove('dek');
-  await chrome.storage.local.remove(['vault_meta', 'vault_data', 'vault_inbox', 'vault_tries', 'guard']);
+  await chrome.storage.local.remove(['vault_meta', 'vault_data', 'vault_inbox', 'vault_tries', 'guard', 'door']);
   notify();
 });
 
@@ -179,10 +179,10 @@ export async function addRules(rules) {
   return clean;
 }
 
-export async function removeRule(rule) {
-  const key = ruleKey(rule);
-  await mutate(data => { data.rules = data.rules.filter(r => ruleKey(r) !== key); });
-  await serial('guard', async () => saveRules((await loadRules()).filter(r => ruleKey(r) !== key)));
+export async function removeRules(rules) {
+  const gone = new Set(rules.map(ruleKey));
+  await mutate(data => { data.rules = data.rules.filter(r => !gone.has(ruleKey(r))); });
+  await serial('guard', async () => saveRules((await loadRules()).filter(r => !gone.has(ruleKey(r)))));
 }
 
 export const takeItems = ids => mutate(data => {

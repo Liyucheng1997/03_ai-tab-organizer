@@ -69,4 +69,7 @@ export async function hideDialog(ctx, items, { title, run }) {
   });
 }
 
+// 藏好之后，告诉用户东西去了哪里
+export const toastHidden = (ctx, text) => toast(text, 'success', { label: '去查看', run: () => ctx.go('private') });
+
 export { matchTrace, searchQuery, ruleKey, loadRules };

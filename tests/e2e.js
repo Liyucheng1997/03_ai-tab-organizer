@@ -235,6 +235,18 @@ await step('AI 整理书签：重新设计，新建文件夹并删除空的，�
   assert.ok((await sw(async () => (await chrome.bookmarks.getChildren('1')).map(n => n.title))).includes('空文件夹'));
 });
 
+await step('美化书签栏：加图标、缩短，可撤销', async () => {
+  const names = () => sw(async () => (await chrome.bookmarks.getChildren('1')).filter(n => !n.url).map(n => n.title));
+  const before = await names();
+  await goto('#/bookmarks');
+  await click('美化书签栏'); await shot('beautify');
+  await click('应用', '.modal'); await wait(500);
+  assert.deepEqual(await names(), ['🎓 学习', '🎬 AI视频', '🔖 空文件夹']);
+  await shot('bookmarks-pretty');
+  await send('undo'); await wait(200);
+  assert.deepEqual(await names(), before);
+});
+
 await step('书签体检：重复、失效、空文件夹', async () => {
   await goto('#/bookmarks?do=health');
   await ui.evaluate(() => [...document.querySelectorAll('button')].find(b => /^检查 \d+ 个书签/.test(b.textContent)).click());
@@ -366,8 +378,15 @@ await step('解锁后能看到老板键收起的标签页，并能放回书签',
   await click('标签页 1'); await shot('private-tabs');
   await click('私密网站 2'); await shot('private-rules');
   await click('安全设置'); await shot('private-safe');
-  await send('vault.restoreBookmarks', { ids: data.items.filter(i => i.kind === 'bookmark').map(i => i.id) });
+  // 解锁后自己能搜到
+  await goto('#/home'); await ui.bringToFront();
+  await ui.type('.big-search input', '秘密'); await wait(600);
+  assert.match(await ui.$eval('.results', n => n.textContent), /秘密书签.*私密/);
+  // 放回书签：网站仍被收起的标签页用着，所以还是私密网站
+  const back = await send('vault.restoreBookmarks', { ids: data.items.filter(i => i.kind === 'bookmark').map(i => i.id) });
+  assert.deepEqual(back, { restored: 1, failed: 0 });
   assert.equal((await bookmarkTree())['秘密书签'], (await bookmarkTree())['别的']);
+  assert.ok((await send('vault.data')).rules.some(r => r.value === 'secret.localhost'));
 });
 
 await step('输错多次会被限制；恢复码能重设密码', async () => {
@@ -410,6 +429,53 @@ await step('私密书签在无痕窗口打开；弹窗显示已解锁', async ()
   assert.match(await pop.evaluate(() => document.body.innerText), /已解锁\s+打开\s+隐藏并上锁/);
   await pop.screenshot({ path: path.join(SHOTS, 'popup-unlocked.png') });
   await pop.close();
+});
+
+await step('暗门：地址栏输入暗号只看到时钟，键盘输入密码才打开', async () => {
+  const id = await sw(async url => {
+    const folder = await chrome.bookmarks.create({ parentId: '1', title: '暗格网站' });
+    return (await chrome.bookmarks.create({ parentId: folder.id, title: '暗格里的书', url })).id;
+  }, site('hush', '/'));
+  await send('vault.hideBookmarks', { ids: [id], rules: [{ type: 'host', value: 'hush.localhost' }] });
+  await assert.rejects(send('door.set', { word: 'ab' }), /至少 3/);
+  await assert.rejects(send('door.set', { word: 'tok.com' }), /网址/);
+  await send('door.set', { word: 'Tok' });
+  await goto('#/private'); await click('安全设置'); await shot('door-settings');
+  await send('vault.lock');
+  await assert.rejects(send('door.get'), /上锁/);
+  assert.ok(!JSON.stringify(await sw(() => chrome.storage.local.get('door'))).toLowerCase().includes('tok'));
+  const plain = await open(`http://www.sogou.com:${PORT}/web?query=tokyo`);
+  assert.ok(plain.url().includes('query=tokyo'), '相近的词要正常搜索');
+  await plain.close();
+  const p = await open(`http://www.sogou.com:${PORT}/web?query=tok`); await wait(900);
+  assert.match(p.url(), /door\.html$/);
+  await p.bringToFront(); await p.setViewport({ width: 1200, height: 760 }); await wait(300);
+  assert.equal(await p.title(), '时钟');
+  assert.ok(!/密|锁|书签/.test(await p.evaluate(() => document.body.innerText)));
+  await p.screenshot({ path: path.join(SHOTS, 'door-closed.png') });
+  await p.keyboard.type('bad-pass'); await p.keyboard.press('Enter'); await wait(900);
+  assert.ok(!(await p.$('.open')) && !(await p.$('.tile')));
+  await p.keyboard.type('xinmima'); await p.keyboard.press('Enter');
+  await p.waitForSelector('.open'); await wait(450);
+  await p.screenshot({ path: path.join(SHOTS, 'door-opening.png') }); await wait(1200);
+  assert.match(await p.$eval('#room', n => n.textContent), /暗格里的书/);
+  await p.screenshot({ path: path.join(SHOTS, 'door-open.png') });
+  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === '关门').click()); await wait(1800);
+  assert.ok(!(await p.$('.open')) && !(await p.$('.tile')), '关门后内容应移除');
+  assert.ok(!(await historyUrls()).some(u => /query=tok$|door\.html/.test(u)));
+  await p.close(); await wait(900);
+  assert.ok(!(await closedUrls()).some(u => /query=tok$/.test(u)), (await closedUrls()).join('\n'));
+  await send('vault.unlock', { secret: 'xinmima' });
+});
+
+await step('取消私密：书签放回，访问记录还给历史', async () => {
+  // 期间文件夹改了名，也要放回同一个文件夹
+  await sw(async () => { const [f] = await chrome.bookmarks.search({ title: '暗格网站' }); await chrome.bookmarks.update(f.id, { title: '🔖 暗格' }); });
+  await send('vault.release', { rules: [{ type: 'host', value: 'hush.localhost' }] });
+  assert.match((await bookmarkTree())['暗格里的书'], /🔖 暗格$/);
+  const p = await open(site('hush', '/again')); await wait(300);
+  assert.ok((await historyUrls()).some(u => u.includes('hush')));
+  await p.close();
 });
 
 await step('隐藏入口后，侧栏看不到，搜索框输入可以进', async () => {

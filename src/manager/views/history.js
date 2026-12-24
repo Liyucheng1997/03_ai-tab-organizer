@@ -3,7 +3,7 @@
 import { withoutPrivate } from '../../lib/rules.js';
 import { hostOf, isWebUrl, searchQuery } from '../../lib/url.js';
 import { button, checkbox, confirmDialog, debounce, dialog, empty, favicon, h, iconButton, send, toast } from '../../ui/dom.js';
-import { hideDialog, openUrl, pageHead, searchBox } from './shared.js';
+import { hideDialog, openUrl, pageHead, searchBox, toastHidden } from './shared.js';
 
 const PAGE = 200;
 
@@ -55,7 +55,7 @@ export async function render(page, ctx) {
 
 async function hide(items, ctx) {
   const result = await hideDialog(ctx, items, { title: '设为私密', run: rules => send('vault.makePrivate', { rules }) });
-  if (result) { toast(`已清除 ${result.wiped} 条相关记录`); ctx.refresh(); }
+  if (result) { toastHidden(ctx, `已收进私密空间，清除 ${result.wiped} 条记录`); ctx.refresh(); }
 }
 
 async function clearRange(after) {

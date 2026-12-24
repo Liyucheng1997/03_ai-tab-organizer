@@ -1,10 +1,11 @@
 // 书签：文件夹树、列表、AI 整理、体检
 
-import { applyBookmarkPlan, checkLinks, createFolder, editBookmark, exportHtml, findDuplicates, findEmptyFolders, moveBookmarks, readBookmarks, removeNodes } from '../../lib/bookmarks.js';
+import { applyBookmarkPlan, checkLinks, createFolder, editBookmark, exportHtml, findDuplicates, findEmptyFolders, moveBookmarks, readBookmarks, removeNodes, renameMany } from '../../lib/bookmarks.js';
+import { iconOfTitle, plainTitle, shortTitle, suggestIcon } from '../../lib/folders.js';
 import { planBookmarks } from '../../lib/organize.js';
 import { hostOf } from '../../lib/url.js';
 import { busy, button, checkbox, confirmDialog, debounce, dialog, download, empty, favicon, h, hasAI, icon, iconButton, menu, promptDialog, segmented, send, spinner, timeAgo, toast, toastUndo } from '../../ui/dom.js';
-import { hideDialog, matches, openUrl, pageHead, searchBox } from './shared.js';
+import { hideDialog, matches, openUrl, pageHead, searchBox, toastHidden } from './shared.js';
 
 // 刷新页面时记住正在看的文件夹
 let current = '';
@@ -43,7 +44,7 @@ export async function render(page, ctx) {
   const drawTree = () => treeHost.replaceChildren(...tree.folders.map(f => dropTarget(h('button', {
     type: 'button', class: `tree-item ${f.id === current && !query ? 'active' : ''}`, title: f.path.join(' / '), style: { paddingLeft: `${10 + f.depth * 14}px` },
     onClick: () => { current = f.id; selected.clear(); query = ''; page.querySelector('input[data-search]').value = ''; drawTree(); draw(); }
-  }, icon('folder', 15), h('span', { class: 'name' }, f.title), h('span', { class: 'count' }, String(f.total))), f.id)));
+  }, folderIcon(f.title, 15), h('span', { class: 'name' }, plainTitle(f.title)), h('span', { class: 'count' }, String(f.total))), f.id)));
 
   const drawBulk = () => {
     const n = selected.size;
@@ -98,8 +99,10 @@ export async function render(page, ctx) {
           } }
         ]))),
       h('div', { class: 'pad' },
-        subs.map(f => dropTarget(h('div', { class: 'row link', role: 'button', tabIndex: 0, onClick: () => { current = f.id; selected.clear(); drawTree(); draw(); }, onKeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); } },
-          h('span', { style: { width: '16px' } }), icon('folder', 18), h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, f.title)), h('span', { class: 'row-meta' }, `${f.total} 个`), icon('chevron', 14)), f.id)),
+        subs.length ? h('div', { class: 'folder-grid' }, subs.map(f => dropTarget(h('button', { type: 'button', class: 'folder-card', onClick: () => { current = f.id; selected.clear(); drawTree(); draw(); } },
+          h('span', { class: 'folder-face' }, h('span', { class: 'emoji' }, suggestIcon(f.title))),
+          h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, plainTitle(f.title)), h('span', { class: 'row-sub' }, `${f.total} 个书签`)),
+          h('span', { class: 'folder-peek' }, tree.items.filter(i => f.path.every((p, k) => i.path[k] === p)).slice(0, 5).map(i => favicon(i.url)))), f.id))) : null,
         list.map(row),
         !list.length && !subs.length && empty('bookmark', query ? '没有找到匹配的书签' : '这个文件夹是空的'))));
     drawBulk();
@@ -112,6 +115,7 @@ export async function render(page, ctx) {
       button('更多', e => menu(e.currentTarget, [
         { label: '导出为 HTML', icon: 'download', run: async () => download(`书签备份-${new Date().toISOString().slice(0, 10)}.html`, await exportHtml(), 'text/html') }
       ]), { iconName: 'more' }),
+      button('美化书签栏', () => beautify(tree, ctx), { iconName: 'edit' }),
       button('体检', () => ctx.go('bookmarks?do=health'), { iconName: 'pulse' }),
       button(ai ? 'AI 整理' : '智能整理', () => ctx.go('bookmarks?do=organize'), { kind: 'primary', iconName: 'sparkles' })),
     h('div', { class: 'toolbar' }, searchBox('搜索全部书签', text => { query = text; selected.clear(); drawTree(); draw(); }), h('span', { class: 'spacer' }),
@@ -136,6 +140,37 @@ async function moveDialog(items, tree, ctx) {
   if (target) { toastUndo(`已移到「${tree.byId.get(target).title}」`, ctx.refresh); ctx.refresh(); }
 }
 
+const folderIcon = (title, size) => (iconOfTitle(title) ? h('span', { class: 'emoji', style: { fontSize: `${size}px` } }, iconOfTitle(title)) : icon('folder', size + 1));
+
+// 书签栏上的文件夹：配图标、缩短名字。Chrome 不能换文件夹图标，只能写进名字里
+async function beautify(tree, ctx) {
+  const folders = tree.folders.filter(f => f.parentId === tree.barId);
+  if (!folders.length) return toast('书签栏上还没有文件夹', 'error');
+  const entries = folders.map(f => ({ id: f.id, old: f.title, icon: suggestIcon(f.title), name: shortTitle(f.title) }));
+  let style = 'both';
+  const titleOf = e => ({ both: `${e.icon} ${e.name}`.trim(), icon: e.icon || e.name, text: e.name })[style];
+  const strip = h('div', { class: 'bar-preview' });
+  const paint = () => strip.replaceChildren(...entries.map(e => h('span', {}, icon('folder', 15), titleOf(e))));
+  paint();
+  const count = await dialog({
+    title: '美化书签栏', width: 620,
+    body: h('div', { class: 'form' },
+      segmented([['both', '图标加名字'], ['icon', '只留图标'], ['text', '只留名字']], style, value => { style = value; paint(); }, '样式'),
+      h('div', {}, h('div', { class: 'form-label', style: { marginBottom: '8px' } }, '预览'), strip),
+      h('div', { class: 'hint' }, 'Chrome 不允许插件更换灰色的文件夹图标，所以图标加在名字前面。图标和名字都可以改，按 Win+句号 能选更多图标。'),
+      h('div', { class: 'pick-list' }, entries.map(e => h('div', { class: 'row' },
+        h('input', { class: 'input emoji-input', value: e.icon, 'aria-label': `${e.old} 的图标`, onInput: ev => { e.icon = ev.target.value.trim(); paint(); } }),
+        h('input', { class: 'input', style: { flex: 1 }, value: e.name, 'aria-label': `${e.old} 的名字`, onInput: ev => { e.name = ev.target.value.trim(); paint(); } }),
+        h('span', { class: 'row-meta' }, `原来：${e.old}`))))),
+    actions: [{ label: '取消' }, { label: '应用', kind: 'primary', run: () => {
+      if (entries.some(e => !titleOf(e))) throw new Error('有文件夹的名字是空的');
+      return renameMany(entries.map(e => ({ id: e.id, title: titleOf(e) })), '美化书签栏');
+    } }]
+  });
+  if (count) { toastUndo(`已美化 ${count} 个文件夹`, ctx.refresh); ctx.refresh(); }
+  return undefined;
+}
+
 async function editDialog(item, ctx) {
   const title = h('input', { class: 'input wide', value: item.title, 'aria-label': '名称' });
   const url = h('input', { class: 'input wide', value: item.url, 'aria-label': '网址' });
@@ -153,7 +188,7 @@ async function editDialog(item, ctx) {
 async function hide(ids, items, ctx) {
   if (!items.length) return toast('这个文件夹是空的，没有可隐藏的书签', 'error');
   const count = await hideDialog(ctx, items, { title: `隐藏 ${items.length} 个书签`, run: rules => send('vault.hideBookmarks', { ids, rules }) });
-  if (count) { toast(`已把 ${count} 个书签收进私密空间`); ctx.refresh(); }
+  if (count) { toastHidden(ctx, `已把 ${count} 个书签收进私密空间`); ctx.refresh(); }
   return undefined;
 }
 

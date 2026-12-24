@@ -1,5 +1,6 @@
 // 书签：读取、整理、体检。所有改动都会写入操作日志
 
+import { plainTitle } from './folders.js';
 import { record } from './journal.js';
 import { dedupeKey, isWebUrl } from './url.js';
 
@@ -84,6 +85,22 @@ export async function editBookmark(id, patch) {
   await record(`修改「${node.title}」`, [{ t: 'edit', id, title: node.title, url: node.url }]);
 }
 
+// 一次改多个名字，合成一条可撤销的记录
+export async function renameMany(changes, label) {
+  const ops = [];
+  try {
+    for (const { id, title } of changes) {
+      const [node] = await chrome.bookmarks.get(id);
+      if (node.title === title) continue;
+      await chrome.bookmarks.update(id, { title });
+      ops.push({ t: 'edit', id, title: node.title });
+    }
+  } finally {
+    await record(label, ops);
+  }
+  return ops.length;
+}
+
 export async function createFolder(parentId, title) {
   const folder = await chrome.bookmarks.create({ parentId, title });
   await record(`新建文件夹「${title}」`, [{ t: 'mkdir', id: folder.id }]);
@@ -103,7 +120,7 @@ export async function applyBookmarkPlan(moves, { removeEmpty = false, label = 'A
     for (const move of moves) {
       let target = move.folderId;
       if (!target) {
-        target = created.get(move.newFolder) || folders.find(f => f.parentId === barId && f.title === move.newFolder)?.id;
+        target = created.get(move.newFolder) || folders.find(f => f.parentId === barId && plainTitle(f.title) === plainTitle(move.newFolder))?.id;
         if (!target) {
           target = (await chrome.bookmarks.create({ parentId: barId, title: move.newFolder })).id;
           ops.push({ t: 'mkdir', id: target });

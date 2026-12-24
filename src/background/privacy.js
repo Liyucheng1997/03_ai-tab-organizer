@@ -5,11 +5,13 @@
 // 把网址补写一次再删除，Chrome 才会一并清掉。
 
 import { readBookmarks } from '../lib/bookmarks.js';
+import { shortTitle } from '../lib/folders.js';
 import { purgeJournal } from '../lib/journal.js';
+import { decryptJson, deviceKey, encryptJson } from '../lib/crypto.js';
 import { loadRules } from '../lib/rules.js';
-import { get, getSettings, serial, set, sget, sset } from '../lib/store.js';
+import { get, getSettings, remove, serial, set, sget, sset } from '../lib/store.js';
 import { hostOf, isWebUrl, matchPage, matchTrace, searchQuery } from '../lib/url.js';
-import { addRules, isUnlocked, lockVault, put, takeItems, vaultExists } from './vault.js';
+import { addRules, clearVisits, isUnlocked, lockVault, put, removeRules, takeItems, vaultData, vaultExists } from './vault.js';
 
 const OWN = chrome.runtime.getURL('');
 const LOCK_PAGE = chrome.runtime.getURL('src/lock/lock.html');
@@ -69,7 +71,7 @@ export async function updateBadge() {
 // 每写入一条历史就检查一次
 export async function onVisited(item) {
   if (item.url.startsWith(OWN)) return forget(item.url);
-  if (matchTrace(await loadRules(), item.url, item.title)) return forget(item.url);
+  if (matchTrace(await loadRules(), item.url, item.title) || await isDoorSearch(item.url)) return forget(item.url);
   // 不留痕迹模式：只删这一次访问，不影响以前的记录
   if (await isGhost()) await chrome.history.deleteRange({ startTime: item.lastVisitTime - 1, endTime: item.lastVisitTime + 1 });
 }
@@ -84,7 +86,7 @@ export async function onNavigated({ tabId, frameId, url, timeStamp }) {
   if (frameId !== 0 || !isWebUrl(url)) return;
   const tab = await normalTab(tabId);
   if (!tab) return;
-  if (await guard(tabId, url)) return;
+  if (await openDoor(tabId, url) || await guard(tabId, url)) return;
 
   const rules = await loadRules();
   if (matchTrace(rules, url)) await remember(tabId, url, timeStamp);
@@ -337,13 +339,21 @@ export async function makePrivate(rules, { bookmarks = true, tabs = true } = {})
   return { hidden, closed, wiped };
 }
 
-// 书签放回原来的文件夹；文件夹不在了就按原路径重建
+/*
+ * 书签放回原来的文件夹；文件夹不在了就按原路径重建。
+ * 先写回书签栏，成功一条才从私密空间移除一条，中途出错也不会丢。
+ * 网站如果没有别的书签还藏着，就不再算私密网站。
+ */
 export async function restoreBookmarks(ids) {
-  const items = await takeItems(ids);
-  const { folders, barId } = await readBookmarks();
-  const known = new Map(folders.map(f => [f.path.join('\n'), f.id]));
+  const wanted = new Set(ids);
+  const { items, rules } = await vaultData();
+  const chosen = items.filter(item => item.kind === 'bookmark' && wanted.has(item.id));
+  const { folders, byId, barId } = await readBookmarks();
+  // 文件夹可能在「美化书签栏」时改过名，比较时忽略图标和后缀
+  const keyOf = path => path.map(shortTitle).join('\n');
+  const known = new Map(folders.map(f => [keyOf(f.path), f.id]));
   const ensure = async path => {
-    const key = path.join('\n');
+    const key = keyOf(path);
     if (known.has(key)) return known.get(key);
     if (path.length <= 1) return barId;
     const parentId = await ensure(path.slice(0, -1));
@@ -351,12 +361,43 @@ export async function restoreBookmarks(ids) {
     known.set(key, folder.id);
     return folder.id;
   };
-  for (const item of [...items].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))) {
-    const parentId = item.folder?.length ? await ensure(item.folder) : barId;
-    const size = (await chrome.bookmarks.getChildren(parentId)).length;
-    await chrome.bookmarks.create({ parentId, title: item.title, url: item.url, index: Math.min(item.index ?? size, size) });
+  const done = [];
+  for (const item of [...chosen].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))) {
+    try {
+      const parentId = byId.has(item.parentId) ? item.parentId : item.folder?.length ? await ensure(item.folder) : barId;
+      const size = (await chrome.bookmarks.getChildren(parentId)).length;
+      await chrome.bookmarks.create({ parentId, title: item.title, url: item.url, index: Math.min(item.index ?? size, size) });
+      done.push(item);
+    } catch (error) {
+      console.warn('有一个书签没能放回，仍留在私密空间', error);
+    }
   }
-  return items.length;
+  await takeItems(done.map(item => item.id));
+
+  const back = new Set(done.map(item => item.id));
+  const still = items.filter(item => !back.has(item.id));
+  const free = rules.filter(rule => done.some(item => matchPage([rule], item.url)) && !still.some(item => matchPage([rule], item.url)));
+  await releaseRules(free);
+  return { restored: done.length, failed: chosen.length - done.length };
+}
+
+// 取消私密，并把访问记录还给浏览器历史，这样地址栏又能联想出来（时间会变成现在）
+async function releaseRules(rules) {
+  if (!rules.length) return;
+  await removeRules(rules);
+  const { visits, rules: left } = await vaultData();
+  const back = visits.filter(v => matchPage(rules, v.url) && !matchTrace(left, v.url, v.title)).slice(0, 1000);
+  for (const visit of back) await chrome.history.addUrl({ url: visit.url }).catch(() => {});
+  if (back.length) await clearVisits(back.map(v => v.url));
+}
+
+// 不再设为私密：连同藏起来的书签一起放回
+export async function release(rules) {
+  const { items } = await vaultData();
+  const ids = items.filter(item => item.kind === 'bookmark' && matchPage(rules, item.url)).map(item => item.id);
+  const result = await restoreBookmarks(ids);
+  await releaseRules(rules);
+  return result;
 }
 
 export async function openPrivate(urls) {
@@ -376,9 +417,48 @@ export async function openPrivate(urls) {
 }
 
 export async function restoreTabs(ids) {
-  const items = await takeItems(ids);
-  for (const item of items) await chrome.tabs.create({ url: item.url, active: false });
-  return items.length;
+  const wanted = new Set(ids);
+  const items = (await vaultData()).items.filter(item => item.kind === 'tab' && wanted.has(item.id));
+  const done = [];
+  for (const item of items) {
+    try {
+      await chrome.tabs.create({ url: item.url, active: false });
+      done.push(item.id);
+    } catch { /* 打不开的留在私密空间 */ }
+  }
+  await takeItems(done);
+  return done.length;
+}
+
+// ---------- 暗门 ----------
+// 在地址栏输入暗号并回车，浏览器会去搜索它；看到搜索词就是暗号，便改为打开暗门
+
+const DOOR_PAGE = chrome.runtime.getURL('src/door/door.html');
+
+export async function getDoor() {
+  const box = await get('door', null);
+  if (!box) return '';
+  return decryptJson(await deviceKey(), box).catch(() => '');
+}
+
+export async function setDoor(word) {
+  const code = String(word || '').trim().toLowerCase();
+  if (!code) return remove('door');
+  if ([...code].length < 3) throw new Error('暗号至少 3 个字符');
+  if (/^[^\s]+\.[a-z]{2,}$/.test(code)) throw new Error('暗号不能像网址，否则浏览器会直接打开它');
+  return set('door', await encryptJson(await deviceKey(), code));
+}
+
+const isDoorSearch = async url => {
+  const query = searchQuery(url).toLowerCase();
+  return !!query && query === await getDoor();
+};
+
+export async function openDoor(tabId, url) {
+  if (!isWebUrl(url) || !(await isDoorSearch(url)) || !(await vaultExists()) || !(await normalTab(tabId))) return false;
+  await chrome.tabs.update(tabId, { url: DOOR_PAGE }).catch(() => {});
+  await scrubSearch(url, tabId);
+  return true;
 }
 
 // ---------- 上锁时访问私密网站 ----------
