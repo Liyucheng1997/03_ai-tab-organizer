@@ -1,0 +1,84 @@
+/* 归页的界面组件，颜色和尺寸只引用 tokens.css 的变量 */
+
+.ico { display: inline-flex; }
+.btn { white-space: nowrap; }
+.btn-ghost { background: transparent; color: var(--primary); padding: 0 12px; }
+.btn-ghost:hover { background: var(--primary-soft); }
+.btn-danger { background: transparent; color: var(--danger); padding: 0 12px; }
+.btn-danger:hover { background: var(--danger-bg); }
+.btn-danger-solid { background: var(--danger); color: #fff; }
+.btn-danger-solid:hover { background: var(--danger); filter: brightness(1.08); }
+.btn:disabled { opacity: .5; cursor: default; transform: none; }
+.btn.is-busy { position: relative; color: transparent; opacity: 1; }
+.btn.is-busy::after { content: ''; position: absolute; width: 14px; height: 14px; border: 2px solid var(--text-3); border-top-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+.btn-primary.is-busy::after, .btn-danger-solid.is-busy::after { border-color: #fff; border-top-color: transparent; }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: 2px; }
+.input:focus-visible { outline: none; }
+.input.wide { width: 100%; }
+select.input { cursor: pointer; }
+.icon-btn:disabled { opacity: .35; }
+
+.seg { display: inline-flex; padding: 3px; border-radius: 99px; background: var(--fill); }
+.seg button { height: 28px; padding: 0 14px; border: 0; border-radius: 99px; background: transparent; color: var(--text-2); font-weight: 500; white-space: nowrap; transition: background .15s, color .15s; }
+.seg button.active { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+:root[data-theme='dark'] .seg button.active { background: #48484a; }
+
+.switch { position: relative; display: inline-flex; width: 42px; height: 26px; flex: none; cursor: pointer; }
+.switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.switch-track { width: 100%; height: 100%; border-radius: 99px; background: var(--line-strong); transition: background .2s; pointer-events: none; }
+.switch-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); transition: transform .25s var(--ease-out); }
+.switch input:checked + .switch-track { background: var(--primary); }
+.switch input:checked + .switch-track::after { transform: translateX(16px); }
+.switch input:focus-visible + .switch-track { outline: 3px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: 2px; }
+
+.check { width: 16px; height: 16px; margin: 0; flex: none; cursor: pointer; }
+.fav { width: 18px; height: 18px; border-radius: 5px; flex: none; object-fit: contain; }
+.fav-letter { display: inline-flex; align-items: center; justify-content: center; background: var(--fill); color: var(--text-2); font-size: 10px; font-weight: 600; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+.dot.ok { background: var(--success); } .dot.warn { background: var(--warning); } .dot.off { background: var(--text-4); }
+.status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; }
+.status .dot { width: 7px; height: 7px; }
+
+.card { background: var(--panel); border-radius: var(--r-lg); box-shadow: var(--shadow-card); }
+.card-head { display: flex; align-items: center; gap: 12px; padding: 20px 24px 12px; }
+.card-title { font-size: 17px; font-weight: 600; letter-spacing: -.02em; margin: 0; }
+.card-sub { color: var(--text-2); font-size: 13px; line-height: 1.6; margin: 0; }
+.card-body { padding: 0 24px 24px; }
+.spacer { flex: 1; }
+.count { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 5px 12px; border-radius: 12px; content-visibility: auto; contain-intrinsic-size: auto 44px; }
+.row:hover { background: var(--panel-2); }
+.row.selected { background: var(--primary-soft); }
+.row-main { flex: 1; min-width: 0; }
+.row-title { font-size: 13.5px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-sub { color: var(--text-3); font-size: 12px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-meta { color: var(--text-3); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.row .actions { display: flex; opacity: 0; transition: opacity .12s; }
+.row:hover .actions, .row:focus-within .actions { opacity: 1; }
+.row[role=button], .row.link { cursor: pointer; }
+
+.empty { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 56px 24px; color: var(--text-3); font-size: 14px; text-align: center; line-height: 1.6; }
+.empty .ico { opacity: .6; }
+.empty svg { stroke-width: 1.4; }
+.loading { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 56px 24px; color: var(--text-2); }
+
+.menu-item { width: 100%; border: 0; background: transparent; text-align: left; }
+.menu-item:focus-visible { outline: none; background: var(--primary); color: #fff; }
+.menu-item:focus-visible .menu-icon { color: #fff; }
+.menu-item.danger { color: var(--danger); } .menu-item.danger .menu-icon { color: inherit; }
+.menu-item.danger:hover, .menu-item.danger:focus-visible { background: var(--danger); color: #fff; }
+
+.modal-header { cursor: default; padding-top: 22px; }
+.modal-msg { white-space: pre-line; }
+.dialog-error { color: var(--danger); font-size: 13px; margin-top: 10px; }
+.dialog-error:empty { display: none; }
+.form-row { justify-content: space-between; }
+.hint { color: var(--text-2); font-size: 12.5px; line-height: 1.65; }
+
+.toast-host { top: 20px; }
+.toast { pointer-events: auto; max-width: min(560px, calc(100vw - 32px)); }
+.toast button { border: 0; background: transparent; color: #64b5ff; font-weight: 600; padding: 0 0 0 6px; }
+
+.progress { height: 6px; border-radius: 99px; background: var(--fill); overflow: hidden; }
+.progress > div { height: 100%; width: 0; border-radius: 99px; background: var(--primary); transition: width .3s var(--ease-out); }

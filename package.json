@@ -1,0 +1,15 @@
+{
+  "name": "guiye",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "归页 · AI 浏览器管家（Chrome 扩展）",
+  "scripts": {
+    "test": "node --test tests/unit.test.js",
+    "e2e": "node tests/e2e.js",
+    "package": "powershell -ExecutionPolicy Bypass -File scripts/package.ps1"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.3.0"
+  }
+}

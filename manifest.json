@@ -1,47 +1,41 @@
 {
   "manifest_version": 3,
-  "name": "AI网页智能分类助手",
-  "version": "1.8.0",
-  "description": "使用AI技术自动分类网页内容，并智能整理到标签组中",
-
+  "name": "归页 · AI 浏览器管家",
+  "short_name": "归页",
+  "version": "2.0.0",
+  "description": "用 AI 整理标签页、书签和历史记录，让浏览器一直井井有条",
+  "minimum_chrome_version": "123",
   "permissions": [
-    "activeTab",
-    "scripting",
+    "tabs",
+    "tabGroups",
+    "bookmarks",
+    "history",
+    "sessions",
     "storage",
-    "tabGroups"
+    "unlimitedStorage",
+    "scripting",
+    "webNavigation",
+    "contextMenus",
+    "favicon",
+    "idle"
   ],
-
-  "host_permissions": [
-    "<all_urls>"
-  ],
-
+  "optional_permissions": ["downloads"],
+  "host_permissions": ["<all_urls>"],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "src/background/index.js",
+    "type": "module"
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "http://*/*",
-        "https://*/*"
-      ],
-      "js": [
-        "categories.js",
-        "content.js"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
   "action": {
-    "default_popup": "popup.html",
-    "default_icon": {
-      "16": "icons/icon16.png",
-      "48": "icons/icon48.png",
-      "128": "icons/icon128.png"
-    }
+    "default_popup": "src/popup/popup.html",
+    "default_title": "归页",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
   },
-  "icons": {
-    "16": "icons/icon16.png",
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "options_ui": { "page": "src/manager/manager.html", "open_in_tab": true },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+G" } },
+    "open-manager": { "suggested_key": { "default": "Alt+Shift+M" }, "description": "打开管理中心" },
+    "boss-key": { "suggested_key": { "default": "Alt+Shift+H" }, "description": "立即隐藏并上锁" },
+    "toggle-ghost": { "suggested_key": { "default": "Alt+Shift+N" }, "description": "开关「不留痕迹」" }
   }
 }
