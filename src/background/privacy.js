@@ -425,6 +425,15 @@ export async function openPrivate(urls, here) {
   for (const url of urls) await chrome.tabs.create({ url });
 }
 
+// 导入时遇到的私密书签直接收进来。只进不出，上锁时也可以用
+export async function importPrivate(items, rules) {
+  const web = items.filter(item => isWebUrl(item.url));
+  await put(web.map(item => ({ k: 'item', item: { id: newId(), kind: 'bookmark', title: item.title, url: item.url, icon: '', folder: [], addedAt: Date.now() } })));
+  if (rules.length) await addRules(rules);
+  if (web.length) await wipeTraces({ extraUrls: web.map(item => item.url) });
+  return web.length;
+}
+
 // 在门后直接添加一个网站：收藏进私密空间，并设为私密
 export async function addPrivate({ title, url }, rule) {
   if (!isWebUrl(url)) throw new Error('请填写完整的网址');

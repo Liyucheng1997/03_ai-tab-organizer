@@ -253,6 +253,32 @@ await step('美化书签栏：加图标、缩短，可撤销', async () => {
   assert.deepEqual(await names(), before);
 });
 
+await step('导入：跳过已有的，放进对应文件夹，可撤销', async () => {
+  const before = await bookmarkTree();
+  const load = async (name, content) => {
+    const target = path.join(EXT, name);
+    fs.writeFileSync(target, content);
+    await goto('#/bookmarks?do=import');
+    await (await ui.$('input[type=file]')).uploadFile(target); await wait(900);
+  };
+  await load('sorted.json', JSON.stringify({ app: 'guiye-import', v: 1, items: [
+    { title: '已有', url: site('study', '/a?utm_source=y'), folder: '🎓 学习' }, { title: '新课', url: site('study', '/new'), folder: '🎓 学习' },
+    { title: '新课重复', url: site('study', '/new'), folder: '🎓 学习' }, { title: '工具', url: site('other', '/tool'), folder: '💻 开发/工具' }, { title: '脚本', url: 'javascript:alert(1)', folder: 'x' }] }));
+  await shot('import');
+  await click('导入'); await wait(700);
+  const after = await bookmarkTree();
+  assert.match(after['新课'], /学习相关$/, '名字只差图标和后缀，应放进现有文件夹');
+  assert.match(after['工具'], /💻 开发\/工具$/);
+  assert.equal(Object.keys(after).length, Object.keys(before).length + 2);
+  await send('undo'); await wait(300);
+  assert.deepEqual(await bookmarkTree(), before);
+  await load('chrome.html', `<!DOCTYPE NETSCAPE-Bookmark-file-1><TITLE>B</TITLE><H1>B</H1><DL><p><DT><H3>栏</H3><DL><p><DT><A HREF="${site('video', '/fromhtml')}">video 网页版</A><DT><A HREF="${site('study', '/a')}">有了</A></DL><p></DL><p>`);
+  await click('导入'); await wait(700);
+  assert.match((await bookmarkTree())['video 网页版'], /AI视频$/, 'HTML 里的书签应由 AI 分类');
+  await send('undo'); await wait(300);
+  assert.deepEqual(await bookmarkTree(), before);
+});
+
 await step('书签体检：重复、失效、空文件夹', async () => {
   await goto('#/bookmarks?do=health');
   await ui.evaluate(() => [...document.querySelectorAll('button')].find(b => /^检查 \d+ 个书签/.test(b.textContent)).click());
@@ -489,6 +515,18 @@ await step('暗门：地址栏输入暗号只看到时钟，键盘输入密码�
   await p.close(); await wait(900);
   assert.ok(!(await closedUrls()).some(u => /query=tok$/.test(u)), (await closedUrls()).join('\n'));
   await send('vault.unlock', { secret: 'xinmima' });
+});
+
+await step('导入时，私密网站直接进私密空间（上锁也行），不会重复', async () => {
+  await send('vault.lock');
+  const list = [{ title: '又来了', url: site('hush', '/'), known: true }, { title: '新私密', url: site('fresh2', '/x') }];
+  await send('vault.addMany', { items: list }); await send('vault.addMany', { items: list });
+  await send('vault.unlock', { secret: 'xinmima' });
+  const { items, rules } = await send('vault.data');
+  assert.equal(items.filter(i => i.kind === 'bookmark' && i.url === site('hush', '/')).length, 1);
+  assert.equal(items.filter(i => i.url === site('fresh2', '/x')).length, 1);
+  assert.ok(rules.some(r => r.value === 'fresh2.localhost'));
+  assert.ok(!('新私密' in await bookmarkTree()));
 });
 
 await step('隐形入口：图标透明、排在最后、点开是时钟、不出现在列表和历史里', async () => {

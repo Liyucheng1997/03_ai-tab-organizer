@@ -2,8 +2,10 @@
 
 import { applyBookmarkPlan, checkLinks, createFolder, editBookmark, exportHtml, findDuplicates, findEmptyFolders, moveBookmarks, readBookmarks, removeNodes, renameMany } from '../../lib/bookmarks.js';
 import { iconOfTitle, plainTitle, shortTitle, suggestIcon } from '../../lib/folders.js';
+import { importBookmarks, onlyNew, parseImport } from '../../lib/importer.js';
 import { planBookmarks } from '../../lib/organize.js';
-import { hostOf } from '../../lib/url.js';
+import { loadRules } from '../../lib/rules.js';
+import { hostOf, matchTrace } from '../../lib/url.js';
 import { busy, button, checkbox, confirmDialog, debounce, dialog, download, empty, favicon, h, hasAI, icon, iconButton, menu, promptDialog, segmented, send, spinner, timeAgo, toast, toastUndo } from '../../ui/dom.js';
 import { hideDialog, matches, openUrl, pageHead, searchBox, toastHidden } from './shared.js';
 
@@ -14,6 +16,7 @@ export async function render(page, ctx) {
   const action = ctx.params.get('do');
   if (action === 'organize') return organizeView(page, ctx);
   if (action === 'health') return healthView(page, ctx);
+  if (action === 'import') return importView(page, ctx);
 
   const [tree, ai] = await Promise.all([readBookmarks(), hasAI()]);
   if (!tree.byId.has(current)) current = tree.barId;
@@ -113,6 +116,7 @@ export async function render(page, ctx) {
   page.append(
     pageHead('书签', `${tree.items.length} 个书签，${tree.folders.filter(f => !f.isRoot).length} 个文件夹。拖到左侧文件夹即可移动`,
       button('更多', e => menu(e.currentTarget, [
+        { label: '从其他浏览器导入', icon: 'upload', run: () => ctx.go('bookmarks?do=import') },
         { label: '导出为 HTML', icon: 'download', run: async () => download(`书签备份-${new Date().toISOString().slice(0, 10)}.html`, await exportHtml(), 'text/html') }
       ]), { iconName: 'more' }),
       button('美化书签栏', () => beautify(tree, ctx), { iconName: 'edit' }),
@@ -271,6 +275,89 @@ async function organizeView(page, ctx) {
 
   setup();
   page.append(pageHead('整理书签', '先生成方案，你确认后才会动手', button('返回', back)), card);
+  return () => abort.abort();
+}
+
+// ---------- 导入 ----------
+
+async function importView(page, ctx) {
+  const [tree, rules, ai, vault] = await Promise.all([readBookmarks(), loadRules(), hasAI(), send('vault.status')]);
+  const abort = new AbortController();
+  const card = h('section', { class: 'card' });
+  const back = () => ctx.go('bookmarks');
+
+  const file = h('input', { type: 'file', accept: '.html,.htm,.json', hidden: true, 'aria-label': '书签文件' });
+  file.addEventListener('change', async () => { if (file.files[0]) await busy(null, async () => load(await file.files[0].text())); file.value = ''; });
+  const start = () => card.replaceChildren(h('div', { class: 'card-body', style: { paddingTop: '24px' } },
+    empty('upload', '选择书签文件。支持各种浏览器导出的 HTML，以及归页分好类的文件', button('选择文件', () => file.click(), { kind: 'primary' })), file));
+
+  async function load(text) {
+    const all = parseImport(text);
+    const fresh = onlyNew(all, tree.items);
+    const skipped = all.length - fresh.length;
+    if (!fresh.length) { card.replaceChildren(empty('check', `文件里的 ${all.length} 个书签 Chrome 都有了，不用导入`, button('返回书签', back))); return; }
+
+    // 已设为私密的网站直接进私密空间，这里只报数量，不列出来
+    const hidden = fresh.filter(i => matchTrace(rules, i.url, i.title)).map(i => ({ ...i, known: true }));
+    const open = fresh.filter(i => !matchTrace(rules, i.url, i.title));
+    const flagged = open.filter(i => i.private);
+    const normal = open.filter(i => !i.private);
+
+    // 没分好类的，用 AI 或本地规则找一个合适的文件夹
+    const unsorted = normal.filter(i => !i.folder);
+    if (unsorted.length) {
+      const stage = h('div', {}, '正在分类');
+      card.replaceChildren(h('div', { class: 'loading' }, h('div', { class: 'spinner' }), stage));
+      const items = unsorted.map((i, n) => ({ ...i, id: `new-${n}`, parentId: tree.barId, path: ['书签栏', ...i.path] }));
+      const plan = await planBookmarks({ ...tree, items }, { signal: abort.signal, onProgress: (n, total) => { stage.textContent = `正在分类 ${n} / ${total}`; } });
+      const byId = new Map(plan.moves.map(m => [m.item.id, plan.targets[m.targetIndex]]));
+      unsorted.forEach((i, n) => {
+        const target = byId.get(`new-${n}`);
+        i.folder = target?.folderId ? tree.byId.get(target.folderId).path.slice(1).join('/') : target?.newFolder || '其他分类';
+      });
+    }
+    preview({ normal, flagged, hidden, skipped, total: all.length });
+  }
+
+  function preview({ normal, flagged, hidden, skipped, total }) {
+    // 名字只差图标的，算同一个文件夹
+    const same = name => name.split('/').map(shortTitle).join('/');
+    const current = tree.folders.filter(f => !f.isRoot).map(f => f.path.slice(1).join('/'));
+    normal.forEach(i => { i.folder = current.find(name => same(name) === same(i.folder)) || i.folder; });
+    const names = [...new Set([...current, ...normal.map(i => i.folder)])];
+    const chosen = new Set([...normal, ...(vault.exists ? flagged : [])]);
+    const note = h('span', { class: 'count' });
+    const count = () => { note.textContent = `将导入 ${chosen.size + (vault.exists ? hidden.length : 0)} 个`; };
+    const body = h('div', { class: 'pad' });
+    const row = (item, control) => h('div', { class: 'row', title: item.url }, checkbox(chosen.has(item), on => { on ? chosen.add(item) : chosen.delete(item); count(); }, item.title), favicon(item.url),
+      h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, item.title), h('div', { class: 'row-sub' }, hostOf(item.url) || item.url)), control);
+    const group = (glyph, title, badge, list, control) => h('div', { class: 'plan-group' },
+      h('div', { class: 'plan-head' }, checkbox(list.every(i => chosen.has(i)), on => { list.forEach(i => (on ? chosen.add(i) : chosen.delete(i))); paint(); }, `全选 ${title}`), glyph, title, badge && h('span', { class: 'badge' }, badge), h('span', { class: 'count' }, String(list.length))),
+      list.map(item => row(item, control?.(item))));
+    const paint = () => {
+      body.replaceChildren(...names.map(name => [name, normal.filter(i => i.folder === name)]).filter(([, list]) => list.length).map(([name, list]) => group(
+        folderIcon(name.split('/').pop(), 15), name.split('/').map(plainTitle).join(' / '), !current.includes(name) && '新建', list,
+        item => h('select', { class: 'input', 'aria-label': `${item.title} 的文件夹`, onChange: e => { item.folder = e.target.value; paint(); } }, names.map(n => h('option', { value: n, selected: n === item.folder }, n))))),
+      vault.exists && flagged.length ? group(icon('lock', 16), '收进私密空间', '', flagged, item => button('放到书签栏', () => { flagged.splice(flagged.indexOf(item), 1); normal.push(Object.assign(item, { folder: names.find(n => same(n) === '其他分类') || names[0] })); paint(); }, { small: true })) : '');
+      count();
+    };
+    paint();
+    card.replaceChildren(
+      h('div', { class: 'card-head' }, h('div', {}, h('h2', { class: 'card-title' }, '导入预览'), h('p', { class: 'card-sub' }, [
+        `文件里共 ${total} 个${skipped ? `，其中 ${skipped} 个已经有了，会跳过` : ''}。`,
+        hidden.length ? (vault.exists ? `另有 ${hidden.length} 个属于你的私密网站，会直接收进私密空间。` : '') : '', '导入后可以一键撤销。'].join('')))),
+      body,
+      h('div', { class: 'sticky-foot' }, note, h('span', { class: 'spacer' }), button('取消', back), button('导入', e => busy(e.currentTarget, async () => {
+        const secret = vault.exists ? [...hidden, ...flagged.filter(i => chosen.has(i))] : [];
+        const { added, failed } = await importBookmarks(normal.filter(i => chosen.has(i)), '导入书签');
+        if (secret.length) await send('vault.addMany', { items: secret });
+        toastUndo(`已导入 ${added} 个书签${secret.length ? `，${secret.length} 个收进私密空间` : ''}${failed ? `，${failed} 个没成功` : ''}`, back);
+        back();
+      }), { kind: 'primary' })));
+  }
+
+  start();
+  page.append(pageHead('导入书签', ai ? 'Chrome 里已有的会自动跳过，新的先分好类给你看' : '已有的会自动跳过。没填 AI 密钥时用本地规则分类', button('返回', back)), card);
   return () => abort.abort();
 }
 

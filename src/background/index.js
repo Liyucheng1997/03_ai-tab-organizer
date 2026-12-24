@@ -71,7 +71,6 @@ const HANDLERS = {
   'vault.renewRecovery': ({ secret }) => vault.renewRecovery(secret),
   'vault.destroy': async () => { await entrance.removeEntrance(); await vault.destroyVault(); },
   'vault.export': () => vault.exportVault(),
-  'vault.import': ({ backup }) => vault.importVault(backup),
   'vault.makePrivate': ({ rules, bookmarks, tabs }) => privacy.makePrivate(rules, { bookmarks, tabs }),
   'vault.release': ({ rules }) => privacy.release(rules),
   'door.get': async () => { if (!(await vault.isUnlocked())) throw new Error('私密空间已上锁'); return privacy.getDoor(); },
@@ -86,6 +85,9 @@ const HANDLERS = {
     if (!(await vault.isUnlocked())) throw new Error('私密空间已上锁');
     return privacy.addPrivate({ title, url }, ruleFor(url));
   },
+  'vault.import': ({ backup }) => vault.importVault(backup),
+  // 只为还没有对应规则的网址补规则，避免把「只隐藏一页」扩大成整个网站
+  'vault.addMany': async ({ items }) => privacy.importPrivate(items, items.filter(item => !item.known).map(item => ruleFor(item.url))),
   'entrance.get': () => entrance.hasEntrance(),
   'entrance.set': ({ on }) => (on ? entrance.installEntrance() : entrance.removeEntrance()),
   'vault.clearVisits': ({ urls }) => vault.clearVisits(urls),

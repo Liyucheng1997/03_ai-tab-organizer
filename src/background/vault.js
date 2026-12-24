@@ -6,7 +6,7 @@ import {
 } from '../lib/crypto.js';
 import { loadRules, mergeRules, saveRules } from '../lib/rules.js';
 import { get, remove, serial, set, sget, sremove, sset } from '../lib/store.js';
-import { normalizeRule, ruleKey } from '../lib/url.js';
+import { dedupeKey, normalizeRule, ruleKey } from '../lib/url.js';
 
 const MAX_VISITS = 3000;
 const queue = task => serial('vault', task);
@@ -34,7 +34,11 @@ const writeData = async data => set('vault_data', await encryptJson(await import
 
 function applyEntries(data, entries) {
   for (const entry of entries) {
-    if (entry.k === 'item') data.items.unshift(entry.item);
+    if (entry.k === 'item') {
+      // 同一个网址只收藏一份
+      const key = dedupeKey(entry.item.url);
+      if (entry.item.kind !== 'bookmark' || !data.items.some(i => i.kind === 'bookmark' && dedupeKey(i.url) === key)) data.items.unshift(entry.item);
+    }
     if (entry.k === 'rule') data.rules = mergeRules(data.rules, [entry.rule]);
     if (entry.k === 'visit') {
       // 同一网址合并成一条，累计次数
