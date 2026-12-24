@@ -122,7 +122,7 @@ export async function render(page, ctx) {
       segmented([['default', '默认顺序'], ['new', '最近收藏'], ['name', '按名称']], sort, value => { sort = value; draw(); }, '排序')),
     h('div', { class: 'split' }, treeHost, listHost), bulkHost);
 
-  const refresh = debounce(() => { if (!selected.size && !query && !document.querySelector('.modal-overlay')) ctx.refresh(); }, 600);
+  const refresh = debounce(() => { if (!selected.size && !query && !document.querySelector('.modal-overlay')) ctx.autoRefresh(); }, 600);
   const events = [chrome.bookmarks.onCreated, chrome.bookmarks.onRemoved, chrome.bookmarks.onMoved, chrome.bookmarks.onChanged];
   events.forEach(e => e.addListener(refresh));
   return () => events.forEach(e => e.removeListener(refresh));

@@ -31,6 +31,12 @@ setTimeout(() => { console.log('超过 100 秒，强制结束'); browser?.proces
 const PORT = 8137 + GROUPS.indexOf(GROUP);
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'guiye-'));
 fs.mkdirSync(SHOTS, { recursive: true });
+// 从临时副本加载扩展，隐形入口的网址换成本机假站点，测试不联网
+const EXT = fs.mkdtempSync(path.join(os.tmpdir(), 'guiye-ext-'));
+const ENTRANCE = `http://entrance.localhost:${PORT}/?clock`;
+for (const name of ['manifest.json', 'icons', 'src']) fs.cpSync(path.join(ROOT, name), path.join(EXT, name), { recursive: true });
+const config = path.join(EXT, 'src/lib/config.js');
+fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace('https://example.com/?clock', ENTRANCE));
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const site = (name, p = '/') => `http://${name}.localhost:${PORT}${p}`;
 
@@ -68,7 +74,7 @@ function mockAI() {
 
 const launch = () => puppeteer.launch({
   protocolTimeout: 15000,
-  executablePath: CHROME, headless: true, pipe: true, enableExtensions: [ROOT], userDataDir: profile,
+  executablePath: CHROME, headless: true, pipe: true, enableExtensions: [EXT], userDataDir: profile,
   args: ['--no-first-run', '--no-proxy-server', '--disable-features=HttpsUpgrades', '--host-resolver-rules=MAP www.sogou.com 127.0.0.1', '--window-size=1360,900', '--lang=zh-CN']
 });
 var browser = await launch();
@@ -412,6 +418,21 @@ await step('加密备份：清空后恢复', async () => {
   assert.ok(data.rules.some(r => r.value === 'secret.localhost'));
 });
 
+await step('闲置时自动上锁，但不打断正在放声音的私密标签页', async () => {
+  const idle = () => sw(() => chrome.idle.onStateChanged.dispatch('idle'));
+  const p = await open(site('secret', '/music')); await p.bringToFront();
+  // 无头浏览器没有声卡，改为让后台看到「正在播放声音」的状态
+  await sw(() => { const real = chrome.tabs.query.bind(chrome.tabs); globalThis.realQuery = real; chrome.tabs.query = async o => (await real(o)).map(t => ({ ...t, audible: t.url.includes('/music') })); });
+  await idle(); await wait(700);
+  assert.equal((await send('vault.status')).unlocked, true);
+  assert.equal(p.url(), site('secret', '/music'));
+  await sw(() => { chrome.tabs.query = globalThis.realQuery; });
+  await idle(); await wait(900);
+  assert.equal((await send('vault.status')).unlocked, false);
+  assert.ok(!(await tabUrls()).some(u => u.includes('/music')), '安静后应收起');
+  await send('vault.unlock', { secret: 'xinmima' });
+});
+
 await step('整个窗口关掉后，最近关闭里没有私密网页', async () => {
   await sw(async urls => { const w = await chrome.windows.create({ url: urls }); await new Promise(r => setTimeout(r, 900)); await chrome.windows.remove(w.id); }, [site('other', '/win'), site('secret', '/win')]);
   await wait(1800);
@@ -419,7 +440,8 @@ await step('整个窗口关掉后，最近关闭里没有私密网页', async ()
   assert.ok(!urls.some(u => u.includes('secret')), urls.join('\n'));
 });
 
-await step('私密书签在无痕窗口打开；弹窗显示已解锁', async () => {
+await step('可以改成用无痕窗口打开；弹窗显示已解锁', async () => {
+  await send('settings.save', { patch: { openPrivateIn: 'incognito' } });
   await send('vault.open', { urls: [site('secret', '/incognito')] }); await wait(700);
   assert.ok(!(await historyUrls()).some(u => u.includes('secret')));
   assert.ok(browser.targets().some(t => t.url().endsWith('/incognito')));
@@ -429,6 +451,7 @@ await step('私密书签在无痕窗口打开；弹窗显示已解锁', async ()
   assert.match(await pop.evaluate(() => document.body.innerText), /已解锁\s+打开\s+隐藏并上锁/);
   await pop.screenshot({ path: path.join(SHOTS, 'popup-unlocked.png') });
   await pop.close();
+  await send('settings.save', { patch: { openPrivateIn: 'normal' } });
 });
 
 await step('暗门：地址栏输入暗号只看到时钟，键盘输入密码才打开', async () => {
@@ -448,7 +471,7 @@ await step('暗门：地址栏输入暗号只看到时钟，键盘输入密码�
   assert.ok(plain.url().includes('query=tokyo'), '相近的词要正常搜索');
   await plain.close();
   const p = await open(`http://www.sogou.com:${PORT}/web?query=tok`); await wait(900);
-  assert.match(p.url(), /door\.html$/);
+  assert.match(p.url(), /clock\.html$/);
   await p.bringToFront(); await p.setViewport({ width: 1200, height: 760 }); await wait(300);
   assert.equal(await p.title(), '时钟');
   assert.ok(!/密|锁|书签/.test(await p.evaluate(() => document.body.innerText)));
@@ -462,10 +485,48 @@ await step('暗门：地址栏输入暗号只看到时钟，键盘输入密码�
   await p.screenshot({ path: path.join(SHOTS, 'door-open.png') });
   await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === '关门').click()); await wait(1800);
   assert.ok(!(await p.$('.open')) && !(await p.$('.tile')), '关门后内容应移除');
-  assert.ok(!(await historyUrls()).some(u => /query=tok$|door\.html/.test(u)));
+  assert.ok(!(await historyUrls()).some(u => /query=tok$|clock\.html/.test(u)));
   await p.close(); await wait(900);
   assert.ok(!(await closedUrls()).some(u => /query=tok$/.test(u)), (await closedUrls()).join('\n'));
   await send('vault.unlock', { secret: 'xinmima' });
+});
+
+await step('隐形入口：图标透明、排在最后、点开是时钟、不出现在列表和历史里', async () => {
+  await send('entrance.set', { on: true });
+  const bar = () => sw(async () => (await chrome.bookmarks.getChildren('1')).map(n => ({ title: n.title, url: n.url })));
+  const last = (await bar()).at(-1);
+  assert.equal(last.url, ENTRANCE);
+  assert.equal(last.title.trim(), '');
+  assert.ok(!(await historyUrls()).some(u => u.includes('entrance')), '安装时的访问不能留下历史');
+  assert.ok(!(await closedUrls()).some(u => u.includes('entrance')), '也不能留在最近关闭里');
+  await sw(() => chrome.bookmarks.create({ parentId: '1', title: '后来加的', url: 'https://later.example/' })); await wait(900);
+  assert.equal((await bar()).at(-1).url, ENTRANCE, '新增书签后仍应在最后');
+  await goto('#/bookmarks'); assert.ok(!(await ui.$$eval('.row', rows => rows.map(r => r.title))).includes(ENTRANCE));
+  await send('vault.lock');
+  const p = await open(ENTRANCE); await wait(700);
+  assert.match(p.url(), /clock\.html$/);
+  await p.bringToFront(); await p.setViewport({ width: 1200, height: 760 });
+  await p.keyboard.type('xinmima'); await wait(200);
+  await p.screenshot({ path: path.join(SHOTS, 'door-typing.png') });
+  await p.keyboard.press('Enter'); await p.waitForSelector('.open'); await wait(1500);
+
+  // 门后添加网站，像普通书签一样在当前标签页打开，记录只留在私密空间
+  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === '添加网站').click()); await wait(300);
+  await p.type('input[aria-label="网址"]', site('mine', '/home')); await p.type('input[aria-label="名称"]', '我的小站');
+  await p.keyboard.press('Enter'); await wait(1200);
+  await p.screenshot({ path: path.join(SHOTS, 'door-open.png') });
+  await p.evaluate(() => [...document.querySelectorAll('.tile')].find(b => b.textContent.includes('我的小站')).click()); await wait(1200);
+  assert.equal(p.url(), site('mine', '/home'), '应在当前标签页正常打开');
+  assert.ok(!(await historyUrls()).some(u => /mine|entrance|clock/.test(u)), (await historyUrls()).join('\n'));
+  assert.ok((await send('vault.data')).visits.some(v => v.url.includes('mine') && v.title.startsWith('mine')));
+  await p.goBack(); await p.waitForSelector('.open'); await wait(1300);
+  await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === '浏览记录').click()); await wait(300);
+  assert.match(await p.$eval('#room', n => n.textContent), /mine \/home/);
+  await p.screenshot({ path: path.join(SHOTS, 'door-visits.png') });
+  await p.close(); await wait(900);
+  assert.ok(!(await closedUrls()).some(u => /mine|entrance/.test(u)), (await closedUrls()).join('\n'));
+  await send('entrance.set', { on: false });
+  assert.ok(!(await bar()).some(n => n.url === ENTRANCE));
 });
 
 await step('取消私密：书签放回，访问记录还给历史', async () => {
@@ -588,6 +649,7 @@ await step('界面没有报错', async () => assert.deepEqual(errors, []));
 
 await browser.close();
 server.close();
+fs.rmSync(EXT, { recursive: true, force: true });
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 console.log(failed ? `\n${failed} 项没有通过` : '\n全部通过');
 process.exit(failed ? 1 : 0);

@@ -118,7 +118,7 @@ async function importBackup(ctx) {
 // ---------- 解锁后 ----------
 
 async function openView(page, ctx) {
-  const [{ items, visits, rules }, settings, door] = await Promise.all([send('vault.data'), getSettings(), send('door.get')]);
+  const [{ items, visits, rules }, settings, door, entrance] = await Promise.all([send('vault.data'), getSettings(), send('door.get'), send('entrance.get')]);
   const bookmarks = items.filter(i => i.kind === 'bookmark');
   const hiddenTabs = items.filter(i => i.kind === 'tab');
   const body = h('div', {});
@@ -217,20 +217,26 @@ async function openView(page, ctx) {
       const value = word.value.trim();
       await send('door.set', { word: value });
       if (value) await save({ stealth: true });
-      toast(value ? '暗门已装好，侧栏里的入口也隐藏了' : '暗门已拆除');
+      toast(value ? '暗号已生效，侧栏里的入口也隐藏了' : '暗号已取消');
       ctx.refresh();
     });
     return [h('div', { class: 'stack' },
-      h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h2', { class: 'card-title' }, '暗门'), h('p', { class: 'card-sub' }, '在地址栏输入暗号并回车，会看到一个普通的时钟。页面上没有输入框，直接用键盘输入密码再回车，门就会打开，里面是你的私密书签。'))), h('div', { class: 'card-body' },
-        row('暗号', '只有你知道的词，至少 3 个字符。别用平时会搜的词，也别用常去网站的开头', h('div', { class: 'key-line' }, word, iconButton('eye', '显示或隐藏暗号', () => { word.type = word.type === 'password' ? 'text' : 'password'; }), button(door ? '更新' : '装上暗门', saveDoor, { kind: 'primary' }))),
-        row('试一试', '先上锁再打开，看看别人会看到什么', button('打开暗门', async () => { await send('vault.lock'); await chrome.tabs.create({ url: chrome.runtime.getURL('src/door/door.html') }); }, { iconName: 'open' })))),
+      h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('div', {}, h('h2', { class: 'card-title' }, '暗门'), h('p', { class: 'card-sub' }, '从下面的入口进去，看到的是一个普通的时钟。直接用键盘输入密码再回车，门就会打开，里面是你收藏的私密网站。'))), h('div', { class: 'card-body' },
+        row('书签栏上的隐形入口', '在书签栏最后一个文件夹右边的空白处，平时看不见，鼠标移上去才显出来', toggle(entrance, async on => {
+          await send('entrance.set', { on });
+          if (on) await save({ stealth: true });
+          toast(on ? '装好了，把鼠标移到书签栏右边的空白处试试' : '已拆除');
+          return true;
+        }, '书签栏上的隐形入口')),
+        row('地址栏暗号', '在地址栏输入它再回车也能进来。只有你知道的词，至少 3 个字符。别用平时会搜的词，也别用常去网站的开头', h('div', { class: 'key-line' }, word, iconButton('eye', '显示或隐藏暗号', () => { word.type = word.type === 'password' ? 'text' : 'password'; }), button(door ? '更新' : '启用', saveDoor, { kind: 'primary' }))),
+        row('试一试', '先上锁再打开，看看别人会看到什么', button('打开暗门', async () => { await send('vault.lock'); await chrome.tabs.create({ url: chrome.runtime.getURL('src/clock/clock.html') }); }, { iconName: 'open' })))),
       h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, '自动上锁')), h('div', { class: 'card-body' },
         row('电脑闲置多久后上锁', '关闭浏览器后总是会上锁', h('select', { class: 'input', 'aria-label': '闲置时间', onChange: e => save({ idleLockMin: Number(e.target.value) }) }, [[1, '1 分钟'], [5, '5 分钟'], [10, '10 分钟'], [30, '30 分钟'], [0, '不自动上锁']].map(([v, t]) => h('option', { value: v, selected: settings.idleLockMin === v }, t)))),
         flag('lockOnScreenLock', '锁屏时上锁', '按 Win+L 或屏幕锁定时'),
         flag('hideTabsOnLock', '上锁时收起私密标签页', '标签页会关闭并存进私密空间，没提交的表单内容会丢失'),
         flag('guardPrivate', '上锁后访问私密网站要输密码', '别人用你的浏览器点开时，只会看到验证页'))),
       h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, '不留痕迹')), h('div', { class: 'card-body' },
-        row('打开私密书签时', '无痕窗口最干净，但不会带上登录状态', h('select', { class: 'input', 'aria-label': '打开方式', onChange: e => save({ openPrivateIn: e.target.value }) }, h('option', { value: 'incognito', selected: settings.openPrivateIn === 'incognito' }, '用无痕窗口'), h('option', { value: 'normal', selected: settings.openPrivateIn === 'normal' }, '用普通窗口'))),
+        row('打开私密书签时', '普通窗口和平时一样浏览，登录状态都在，记录只存进私密空间', h('select', { class: 'input', 'aria-label': '打开方式', onChange: e => save({ openPrivateIn: e.target.value }) }, h('option', { value: 'normal', selected: settings.openPrivateIn === 'normal' }, '用普通窗口'), h('option', { value: 'incognito', selected: settings.openPrivateIn === 'incognito' }, '用无痕窗口'))),
         flag('scrubSearches', '连同搜索一起清除', '从搜索结果点进私密网站时，那次搜索也不留记录'),
         flag('keepPrivateVisits', '在这里保留加密的访问记录', '关闭后，私密网站的访问完全不保存'),
         row('清除下载记录', '从私密网站下载的，只删记录不删文件。需要额外授权', toggle(settings.cleanDownloads, async on => { if (on && !(await chrome.permissions.request({ permissions: ['downloads'] }))) return false; await save({ cleanDownloads: on }); return true; }, '清除下载记录')),

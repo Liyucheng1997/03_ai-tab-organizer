@@ -11,6 +11,8 @@ import { decryptJson, deviceKey, encryptJson } from '../lib/crypto.js';
 import { loadRules } from '../lib/rules.js';
 import { get, getSettings, remove, serial, set, sget, sset } from '../lib/store.js';
 import { hostOf, isWebUrl, matchPage, matchTrace, searchQuery } from '../lib/url.js';
+import { ENTRANCE_URL } from '../lib/config.js';
+import { isEntrance } from './entrance.js';
 import { addRules, clearVisits, isUnlocked, lockVault, put, removeRules, takeItems, vaultData, vaultExists } from './vault.js';
 
 const OWN = chrome.runtime.getURL('');
@@ -71,7 +73,7 @@ export async function updateBadge() {
 // 每写入一条历史就检查一次
 export async function onVisited(item) {
   if (item.url.startsWith(OWN)) return forget(item.url);
-  if (matchTrace(await loadRules(), item.url, item.title) || await isDoorSearch(item.url)) return forget(item.url);
+  if (matchTrace(await loadRules(), item.url, item.title) || item.url === ENTRANCE_URL || await isDoorSearch(item.url)) return forget(item.url);
   // 不留痕迹模式：只删这一次访问，不影响以前的记录
   if (await isGhost()) await chrome.history.deleteRange({ startTime: item.lastVisitTime - 1, endTime: item.lastVisitTime + 1 });
 }
@@ -290,8 +292,10 @@ export async function lock({ hide = true } = {}) {
   return count;
 }
 // 自动上锁：没解锁也没有私密标签页时不用做任何事
-export async function autoLock() {
+export async function autoLock({ idle = false } = {}) {
   const settings = await getSettings();
+  // 正在放视频或音乐时不算闲置，等声音停了再说
+  if (idle && (await privateTabs()).some(tab => tab.audible)) return;
   if (await isUnlocked() || settings.hideTabsOnLock) await lock({ hide: settings.hideTabsOnLock });
 }
 
@@ -400,7 +404,11 @@ export async function release(rules) {
   return result;
 }
 
-export async function openPrivate(urls) {
+/*
+ * 打开私密网站。默认就在普通窗口里，登录状态都在；访问记录由 onVisited 从历史里拿走，
+ * 只加密存进私密空间。here：在哪个标签页里打开（像点普通书签一样）
+ */
+export async function openPrivate(urls, here) {
   if (!urls.length) return;
   const { openPrivateIn } = await getSettings();
   if (openPrivateIn === 'incognito') {
@@ -413,7 +421,16 @@ export async function openPrivate(urls) {
     }
     return chrome.windows.create({ incognito: true, url: urls, focused: true });
   }
+  if (here && urls.length === 1) return chrome.tabs.update(here, { url: urls[0] });
   for (const url of urls) await chrome.tabs.create({ url });
+}
+
+// 在门后直接添加一个网站：收藏进私密空间，并设为私密
+export async function addPrivate({ title, url }, rule) {
+  if (!isWebUrl(url)) throw new Error('请填写完整的网址');
+  await put([{ k: 'item', item: { id: newId(), kind: 'bookmark', title: title || hostOf(url), url, icon: await iconOf(url), folder: [], addedAt: Date.now() } }]);
+  await addRules([rule]);
+  await wipeTraces({ extraUrls: [url] });
 }
 
 export async function restoreTabs(ids) {
@@ -433,7 +450,7 @@ export async function restoreTabs(ids) {
 // ---------- 暗门 ----------
 // 在地址栏输入暗号并回车，浏览器会去搜索它；看到搜索词就是暗号，便改为打开暗门
 
-const DOOR_PAGE = chrome.runtime.getURL('src/door/door.html');
+const DOOR_PAGE = chrome.runtime.getURL('src/clock/clock.html');
 
 export async function getDoor() {
   const box = await get('door', null);
@@ -455,9 +472,11 @@ const isDoorSearch = async url => {
 };
 
 export async function openDoor(tabId, url) {
-  if (!isWebUrl(url) || !(await isDoorSearch(url)) || !(await vaultExists()) || !(await normalTab(tabId))) return false;
+  const entrance = isEntrance(url);
+  if (!isWebUrl(url) || !(entrance || await isDoorSearch(url)) || !(await vaultExists()) || !(await normalTab(tabId))) return false;
   await chrome.tabs.update(tabId, { url: DOOR_PAGE }).catch(() => {});
-  await scrubSearch(url, tabId);
+  if (!entrance) await scrubSearch(url, tabId);
+  else { await forget(url); await remember(tabId, url, Date.now()); }
   return true;
 }
 

@@ -2,6 +2,9 @@
 
 export const APP_NAME = '归页';
 
+// 隐形入口用的网址：example.com 是专供示例使用的保留域名，加上参数后不会和真实书签重复
+export const ENTRANCE_URL = 'https://example.com/?clock';
+
 export const DEFAULT_TAGS = [
   '学习工作', '影视娱乐', 'AI工具', '购物消费',
   '社交媒体', '新闻阅读', '技术开发', '金融理财',
@@ -72,6 +75,6 @@ export const DEFAULT_SETTINGS = {
   keepPrivateVisits: true,  // 在私密空间里保留加密的访问记录
   scrubSearches: true,      // 连同带到私密网站的那次搜索一起清除
   cleanDownloads: false,    // 清除私密网站的下载记录（需要额外权限）
-  openPrivateIn: 'incognito', // incognito | normal
+  openPrivateIn: 'normal',  // normal | incognito
   stealth: false            // 隐藏私密空间入口
 };

@@ -91,7 +91,7 @@ export async function render(page, ctx) {
   // 标签页有变化时自动刷新；正在多选、搜索或开着对话框时不打扰
   const refresh = debounce(() => {
     if (selected.size || query || document.querySelector('.modal-overlay') || document.hidden) return;
-    ctx.refresh();
+    ctx.autoRefresh();
   }, 500);
   const events = [chrome.tabs.onCreated, chrome.tabs.onRemoved, chrome.tabs.onMoved, chrome.tabs.onAttached, chrome.tabGroups.onUpdated, chrome.tabGroups.onRemoved];
   events.forEach(e => e.addListener(refresh));

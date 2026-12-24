@@ -52,7 +52,9 @@ async function show({ still = false } = {}) {
   const view = ROUTES.find(r => r[0] === name)[3];
   document.title = `${ROUTES.find(r => r[0] === name)[1]} · 归页`;
   try {
-    const cleanup = await view.render(page, { go, params, refresh: () => show({ still: true }) });
+    const cleanup = await view.render(page, { go, params, refresh: () => show({ still: true }),
+      // 自动刷新专用：已经离开这个页面就不要再刷新，免得把别的页面冲掉
+      autoRefresh: () => (token === current.token ? show({ still: true }) : undefined) });
     if (token !== current.token) return cleanup?.();
     current.name = name;
     current.cleanup = cleanup;

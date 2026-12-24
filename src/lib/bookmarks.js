@@ -1,5 +1,6 @@
 // 书签：读取、整理、体检。所有改动都会写入操作日志
 
+import { ENTRANCE_URL } from './config.js';
 import { plainTitle } from './folders.js';
 import { record } from './journal.js';
 import { dedupeKey, isWebUrl } from './url.js';
@@ -10,6 +11,7 @@ export async function readBookmarks() {
   const items = [];
   const walk = (node, path, depth) => {
     if (node.url) {
+      if (node.url === ENTRANCE_URL) return; // 隐形入口不出现在任何列表里
       items.push({ id: node.id, title: node.title || node.url, url: node.url, parentId: node.parentId, index: node.index, path, dateAdded: node.dateAdded || 0 });
       return;
     }
@@ -194,6 +196,6 @@ export async function exportHtml() {
   const esc = text => String(text || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const render = (node, pad) => node.url
     ? `${pad}<DT><A HREF="${esc(node.url)}" ADD_DATE="${Math.floor((node.dateAdded || 0) / 1000)}">${esc(node.title)}</A>\n`
-    : `${pad}<DT><H3>${esc(node.title)}</H3>\n${pad}<DL><p>\n${(node.children || []).map(c => render(c, pad + '    ')).join('')}${pad}</DL><p>\n`;
+    : `${pad}<DT><H3>${esc(node.title)}</H3>\n${pad}<DL><p>\n${(node.children || []).filter(c => c.url !== ENTRANCE_URL).map(c => render(c, pad + '    ')).join('')}${pad}</DL><p>\n`;
   return `<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n${(root.children || []).map(c => render(c, '    ')).join('')}</DL><p>\n`;
 }

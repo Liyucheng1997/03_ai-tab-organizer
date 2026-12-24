@@ -6,6 +6,8 @@ import { undo } from '../lib/journal.js';
 import { get, getSettings, remove, saveSettings, serial, set } from '../lib/store.js';
 import { hostOf, isWebUrl, urlRuleValue } from '../lib/url.js';
 import { isBigSite } from '../lib/sites.js';
+import { ENTRANCE_URL } from '../lib/config.js';
+import * as entrance from './entrance.js';
 import * as grouping from './grouping.js';
 import * as privacy from './privacy.js';
 import * as vault from './vault.js';
@@ -36,6 +38,9 @@ async function boss() {
   return { closed: await privacy.lock({ hide: true }) };
 }
 
+// 大型通用网站只隐藏这一页，其他网站隐藏整个网站
+const ruleFor = url => (isBigSite(url) ? { type: 'url', value: urlRuleValue(url) } : { type: 'host', value: hostOf(url) });
+
 const HANDLERS = {
   'tab.classify': ({ tabId, force }) => grouping.classifyTab(tabId, { force }),
   'tab.setCategory': ({ tabId, category }) => grouping.setCategory(tabId, category),
@@ -64,7 +69,7 @@ const HANDLERS = {
   'vault.data': () => vault.vaultData(),
   'vault.setPassword': ({ secret, next }) => vault.setPassword(secret, next),
   'vault.renewRecovery': ({ secret }) => vault.renewRecovery(secret),
-  'vault.destroy': () => vault.destroyVault(),
+  'vault.destroy': async () => { await entrance.removeEntrance(); await vault.destroyVault(); },
   'vault.export': () => vault.exportVault(),
   'vault.import': ({ backup }) => vault.importVault(backup),
   'vault.makePrivate': ({ rules, bookmarks, tabs }) => privacy.makePrivate(rules, { bookmarks, tabs }),
@@ -76,7 +81,13 @@ const HANDLERS = {
   'vault.restoreTabs': ({ ids }) => privacy.restoreTabs(ids),
   'vault.editItem': ({ id, patch }) => vault.editItem(id, patch),
   'vault.deleteItems': async ({ ids }) => (await vault.takeItems(ids)).length,
-  'vault.open': ({ urls }) => privacy.openPrivate(urls),
+  'vault.open': ({ urls, here }, sender) => privacy.openPrivate(urls, here && sender.tab?.id),
+  'vault.add': async ({ title, url }) => {
+    if (!(await vault.isUnlocked())) throw new Error('私密空间已上锁');
+    return privacy.addPrivate({ title, url }, ruleFor(url));
+  },
+  'entrance.get': () => entrance.hasEntrance(),
+  'entrance.set': ({ on }) => (on ? entrance.installEntrance() : entrance.removeEntrance()),
   'vault.clearVisits': ({ urls }) => vault.clearVisits(urls),
   'vault.wipe': () => privacy.wipeTraces(),
   'guard.continue': (_, sender) => privacy.continueGuarded(sender.tab.id)
@@ -120,8 +131,18 @@ chrome.tabs.onUpdated.addListener(safely(async (tabId, change, tab) => {
   // 预先加载好的页面直接亮出来时，不会再有导航事件
   if (change.url && !tab.incognito && !(await privacy.openDoor(tabId, change.url))) await privacy.guard(tabId, change.url);
   if (change.url) chrome.tabs.sendMessage(tabId, { type: 'auto.restart' }).catch(() => {});
+  // 声音停了：如果电脑早就闲置了，补一次自动上锁
+  if (change.audible === false) {
+    const { idleLockMin } = await getSettings();
+    if (idleLockMin && await chrome.idle.queryState(idleLockMin * 60) === 'idle') await privacy.autoLock({ idle: true });
+  }
   if (change.status === 'complete') await grouping.groupIfKnown(tab);
 }));
+let tidyTimer;
+const tidyEntrance = () => { clearTimeout(tidyTimer); tidyTimer = setTimeout(safely(entrance.keepLast), 400); };
+chrome.bookmarks.onCreated.addListener((_, node) => node.url !== ENTRANCE_URL && tidyEntrance());
+chrome.bookmarks.onMoved.addListener(tidyEntrance);
+
 function watchDownloads() {
   chrome.downloads?.onChanged.addListener(safely(privacy.onDownloadDone));
 }
@@ -134,14 +155,15 @@ function syncIdle({ idleLockMin }) {
 }
 chrome.idle.onStateChanged.addListener(safely(async state => {
   const settings = await getSettings();
-  if ((state === 'idle' && settings.idleLockMin) || (state === 'locked' && settings.lockOnScreenLock)) await privacy.autoLock();
+  if (state === 'idle' && settings.idleLockMin) await privacy.autoLock({ idle: true });
+  if (state === 'locked' && settings.lockOnScreenLock) await privacy.autoLock();
 }));
 
 chrome.commands.onCommand.addListener(safely(async command => {
   if (command === 'boss-key') await boss();
   if (command === 'toggle-ghost') await privacy.setGhost(!(await privacy.isGhost()));
   if (command === 'open-manager') await openManager();
-  if (command === 'open-door') await chrome.tabs.create({ url: chrome.runtime.getURL('src/door/door.html') });
+  if (command === 'open-door') await chrome.tabs.create({ url: chrome.runtime.getURL('src/clock/clock.html') });
 }));
 
 async function syncMenus() {
@@ -157,9 +179,7 @@ chrome.contextMenus.onClicked.addListener(safely(async (info, tab) => {
   if (info.menuItemId === 'bookmark') await grouping.smartBookmark(tab.id);
   if (info.menuItemId === 'private' && isWebUrl(tab.url)) {
     if (!(await vault.vaultExists())) return openManager('#/private');
-    // 大型通用网站只隐藏这一页，其他网站隐藏整个网站
-    const rule = isBigSite(tab.url) ? { type: 'url', value: urlRuleValue(tab.url) } : { type: 'host', value: hostOf(tab.url) };
-    await privacy.makePrivate([rule]);
+    await privacy.makePrivate([ruleFor(tab.url)]);
   }
 }));
 

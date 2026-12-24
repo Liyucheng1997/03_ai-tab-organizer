@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "归页 · AI 浏览器管家",
   "short_name": "归页",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "用 AI 整理标签页、书签和历史记录，让浏览器一直井井有条",
   "minimum_chrome_version": "123",
   "permissions": [
